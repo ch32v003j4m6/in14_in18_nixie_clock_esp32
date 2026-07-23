@@ -83,6 +83,7 @@ struct Data {
   int ws2812_lux_min_extra[2];
   int ws2812_lux_max_extra[2];
   byte ws2812_bright_val_extra[2];
+  byte iv13_dots_anim;
 };
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));
@@ -118,7 +119,13 @@ void log_add(char level, const char* fmt, ...) {
   Serial.printf("[%lu] %c: %s\n", now, level, buf);
 }
 
+#if !defined(IN_14) && !defined(IN_18) && !defined(IV_13)
 #define IN_14
+#endif
+
+#if (defined(IN_14) && defined(IN_18)) || (defined(IN_14) && defined(IV_13)) || (defined(IN_18) && defined(IV_13))
+#error "Select only one display variant"
+#endif
 
 #ifdef IN_14
 #define YOUR_HOSTNAME "IN14-NIXIE" // Имя устройства для отображение в списке подключенных устройств роутера
@@ -126,6 +133,10 @@ void log_add(char level, const char* fmt, ...) {
 
 #ifdef IN_18
 #define YOUR_HOSTNAME "IN18-NIXIE" // Имя устройства для отображение в списке подключенных устройств роутера
+#endif
+
+#ifdef IV_13
+#define YOUR_HOSTNAME "iv13-clock" // Имя устройства для отображение в списке подключенных устройств роутера
 #endif
 
 #define CS_ON (GPIO.out_w1ts = ((uint32_t)1 << 5))
@@ -144,6 +155,10 @@ void log_add(char level, const char* fmt, ...) {
 
 #ifdef IN_18
 #define LEDS_PIN 16
+#endif
+
+#ifdef IV_13
+#define LEDS_PIN 27
 #endif
 
 #define CHANNEL 1
@@ -178,7 +193,11 @@ volatile uint32_t ws2812_hw_ticks = 0;
 TaskHandle_t ws2812TaskHandle = NULL;
 TaskHandle_t vemlTaskHandle = NULL;
 
+#ifdef IV_13
+timerMinim DotTimer(500);
+#else
 timerMinim DotTimer(91);
+#endif
 timerMinim mooveNixie(100);
 timerMinim ChangeCathodeTimer(60);
 timerMinim SwitchDisplayTimer(40);
@@ -638,6 +657,9 @@ uint8_t brigh_values[num_ranges] = {60, 80, 110, 150, 200, 255};
 #ifdef IN_18
 uint8_t brigh_values[num_ranges] = {15, 40, 80, 150, 200, 255};
 #endif
+#ifdef IV_13
+uint8_t brigh_values[num_ranges] = {230, 205, 160, 100, 50, 0};
+#endif
 static const int spiClk = 500000; // 1 MHz
 int second, minute, hour, newsecond, newminute, newhour, dayOfWeek, day, dayOfMonth, month, year, minsCount, hourCount, old_second, old_minute, old_hour, oldminute;
 int Nixie[40];       // цифры, которые должны показать индикаторы (0-10)
@@ -652,6 +674,81 @@ int32_t masshv5522[] = {0b000000010000, 0b000010000000, 0b000100000000, 0b001000
  //                                     0      1     2     3     4     5     6     7     8     9     
 static const uint16_t masshv5522[] = {0x100, 0x80, 0x40, 0x10, 0x01, 0x02, 0x04, 0x08, 0x20, 0x200, 0x00};
 #endif 
+
+#ifdef IV_13
+static const uint8_t _segCharMap[] PROGMEM = {
+  0,
+  0x04,
+  0x44,
+  0xC6,
+  0x69,
+  0x3A,
+  0xED,
+  0x40,
+  0xC9,
+  0x0F,
+  0x9C,
+  0xE0,
+  0x03,
+  0x80,
+  0,
+  0x24,
+  0x7E,
+  0x06,
+  0xEC,
+  0xAE,
+  0x96,
+  0xBA,
+  0xFA,
+  0x0E,
+  0xFE,
+  0xBE,
+  0x09,
+  0x0B,
+  0xA1,
+  0x21,
+  0x23,
+  0xAC,
+  0xAF,
+  0xDE,
+  0xF2,
+  0x78,
+  0xE6,
+  0xF8,
+  0xD8,
+  0x7A,
+  0xD2,
+  0x50,
+  0x66,
+  0xDA,
+  0x70,
+  0x4A,
+  0x5E,
+  0x7E,
+  0xDC,
+  0x9E,
+  0x5C,
+  0xBA,
+  0xF0,
+  0x76,
+  0x36,
+  0x34,
+  0xD6,
+  0xB6,
+  0xAC,
+  0xC9,
+  0x60,
+  0x0F,
+  0x4C,
+  0x01,
+  0x04,
+  0xC9,
+  0x06,
+  0x0F,
+  0x20,
+  0x9C,
+};
+#endif
 
 int32_t bufer[40];
 
@@ -711,10 +808,18 @@ const int PWM_RESOLUTION = 8; // Мы будем использовать то �
 
 // Максимальное значение рабочего цикла, основанное на разрешении ШИМ (будет 255, если разрешение составляет 8 бит)
 const int MAX_DUTY_CYCLE = (int)(pow(2, PWM_RESOLUTION) - 1);
+#ifdef IV_13
+const int LED_OUTPUT_PIN = G;
+#else
 const int LED_OUTPUT_PIN = BL;
+#endif
 
 const int BUZZER_CHANNEL = 2;
+#ifdef IV_13
+const int BUZZER_PIN = 17;
+#else
 const int BUZZER_PIN = 27;
+#endif
 const int BUZZER_FREQ = 5000;
 
 static enum {IDLE, ACTIVE, COOLDOWN}
@@ -750,6 +855,15 @@ byte autoshow_value_map[16];
 String WiFI_List;
 char textbuffer[7] = "";
 char buffer[7] = "";
+#ifdef IV_13
+byte dec_buffer[6];
+timerMinim DotRandomTimer(60000);
+bool seg_anim_active = false;
+byte seg_current[6];
+byte seg_target[6];
+bool seg_inited = false;
+uint8_t getCharCode(char symb);
+#endif
 byte scan_list_idx;
 
 int optemperature, oppressure, ophumidity;

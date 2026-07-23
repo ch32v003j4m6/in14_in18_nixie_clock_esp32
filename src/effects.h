@@ -252,6 +252,9 @@ void beginModeOffTransition(byte fromDisplay, byte toDisplay, DisplayModeState o
   off_effects = pickDisplayModeEffect();
   activeTransitionEffect = off_effects;
   Counter = 0;
+#ifdef IV_13
+  if (off_effects == 1 || off_effects == 2 || off_effects == 3) Counter = 5;
+#endif
   SwitchDisplayTimer.stop();
   setMoveIntervalForEffect(off_effects);
   log_add('S', "OFF_START st=%s from=%d to=%d off=%d/%s menu=%d", modeStateName(displayState), fromDisplay, toDisplay, off_effects, modeAnimName(off_effects), mydata.animdots);
@@ -302,8 +305,130 @@ void completeOnEffect()
   startHoldTimerForCurrentDisplay();
 }
 
+#ifdef IV_13
+void iv13SwitchEffects()
+{
+  if (!mooveNixie.isReady()) return;
+  if (off_effects == 1) {
+    for (byte i = 0; i < 5; i++) Nixie[i] = Nixie[i + 1];
+    Nixie[5] = 10;
+    Counter--;
+    if (Counter < 0) {
+      off_effects = 0;
+      prepareNextOnEffect();
+      on_effects = 1;
+      Counter = 0;
+    }
+    return;
+  }
+  if (on_effects == 1) {
+    for (byte i = 0; i <= Counter && i < 6; i++) Nixie[(5 - Counter) + i] = NixieBuffer[i];
+    Counter++;
+    if (Counter > 5) completeOnEffect();
+    return;
+  }
+  if (off_effects == 2) {
+    Nixie[Counter] = 10;
+    if (Counter == 0) {
+      off_effects = 0;
+      prepareNextOnEffect();
+      on_effects = 2;
+      Counter = 0;
+    } else {
+      Counter--;
+    }
+    return;
+  }
+  if (on_effects == 2) {
+    Nixie[5 - Counter] = NixieBuffer[5 - Counter];
+    Counter++;
+    if (Counter == 6) completeOnEffect();
+    return;
+  }
+  if (off_effects == 3) {
+    Nixie[5 - Counter] = 10;
+    if (Counter == 0) {
+      off_effects = 0;
+      prepareNextOnEffect();
+      on_effects = 3;
+      Counter = 0;
+    } else {
+      Counter--;
+    }
+    return;
+  }
+  if (on_effects == 3) {
+    Nixie[Counter] = NixieBuffer[Counter];
+    Counter++;
+    if (Counter == 6) completeOnEffect();
+    return;
+  }
+  if (off_effects == 5) {
+    if (!seg_anim_active) {
+      seg_anim_active = true;
+      set_dec_buffer();
+    }
+    byte any = 0;
+    for (byte i = 0; i < 6; i++) {
+      byte pat = dec_buffer[i] & 0xFE;
+      if (pat) {
+        any = 1;
+        byte bit = random(1, 8);
+        while (!(pat & (1 << bit))) bit = random(1, 8);
+        dec_buffer[i] &= ~(1 << bit);
+      }
+    }
+    if (!any) {
+      off_effects = 0;
+      prepareNextOnEffect();
+      on_effects = 5;
+      seg_inited = false;
+      memset(dec_buffer, 0, 6);
+      Counter = 0;
+    }
+    return;
+  }
+  if (on_effects == 5) {
+    seg_anim_active = true;
+    if (!seg_inited) {
+      char target[7];
+      iv13CharsFromNixie(NixieBuffer, target, true, true);
+      for (byte i = 0; i < 6; i++) {
+        seg_current[i] = 0;
+        seg_target[i] = getCharCode(target[i]) & 0xFE;
+        dec_buffer[i] = 0;
+      }
+      seg_inited = true;
+    }
+    byte done = 1;
+    for (byte i = 0; i < 6; i++) {
+      if (seg_current[i] != seg_target[i]) {
+        done = 0;
+        byte diff = seg_target[i] & ~seg_current[i];
+        byte bit = random(1, 8);
+        while (!(diff & (1 << bit))) bit = random(1, 8);
+        seg_current[i] |= (1 << bit);
+        dec_buffer[i] = seg_current[i];
+      }
+    }
+    if (done) {
+      seg_anim_active = false;
+      seg_inited = false;
+      completeOnEffect();
+    }
+    return;
+  }
+}
+#endif
+
 void switch_effects()
 {
+#ifdef IV_13
+  if (off_effects == 1 || off_effects == 2 || off_effects == 3 || off_effects == 5 || on_effects == 1 || on_effects == 2 || on_effects == 3 || on_effects == 5) {
+    iv13SwitchEffects();
+    return;
+  }
+#endif
   if (on_effects == 8) {
     SwitchNumbers();
     bool done = true;

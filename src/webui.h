@@ -270,6 +270,12 @@ M_BOX(GP_LEFT, GP.LABEL(SETTING_ANIM_SEC_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.S
 
 GP.BREAK();
 M_BOX(GP_LEFT, GP.LABEL(DISPLAY_MODE_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("animdots", DISPLAY_MODE_ANIM_ARRAY[mydata.lng], mydata.animdots, 0, 0, 1);););
+#ifdef IV_13
+GP.BREAK();
+M_BOX(GP_LEFT, GP.LABEL(DISPLAY_DOTS_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("iv13_dots_anim", DISPLAY_DOTS_ANIM_ARRAY[mydata.lng], mydata.iv13_dots_anim, 0, 0, 1);););
+GP.BREAK();
+M_BOX(GP_LEFT, GP.LABEL(DISPLAY_DOTS_RANDOM_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("dots_switch", mydata.dots_switch, GP_BLUE);););
+#endif
 GP.HR();
 M_BOX(GP_LEFT, GP.LABEL(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("seconds_switch", mydata.seconds_switch, GP_BLUE);););
     GP.HR();
@@ -490,6 +496,10 @@ void action(GyverPortal& ui) {
   if (ui.clickInt("anim_data_mode", mydata.anim_data_mode));
   if (ui.clickInt("anim_change_sec", mydata.anim_change_sec));
   if (ui.clickInt("animdots", mydata.animdots));
+#ifdef IV_13
+  if (ui.clickInt("iv13_dots_anim", mydata.iv13_dots_anim));
+  if (ui.clickInt("dots_switch", mydata.dots_switch));
+#endif
     if (ui.clickInt("autoshow_sec", mydata.autoshow_min));
     for (byte i = 0; i < mydata.autoshow_slots; i++) {
       char buf[16];

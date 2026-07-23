@@ -1,4 +1,8 @@
+#ifdef IV_13
+const char* DEVICE_NAME[] = {"<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IV-13</a>", "<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IV-13 clock</a>"};
+#else
 const char* DEVICE_NAME[] = {"<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IN-14/IN-18</a>", "<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IN-14/IN-18 Nixie clock</a>"};
+#endif
 const char* TAB_LINKS_NAMES[] = {"Главная,Настройки,Инфо,Прошивка,Readme", "Home,Setting,Info,Firmware,Readme"};
 const char* PAGE_TITLE[] = {"Газоразрядные часы", "Nixie tube clock"};
 const char* SETTING_LANGUAGE[] = {"Язык", "Language"};
@@ -38,6 +42,9 @@ const char* SETTING_ANIM_SEC_NAME[] = {"Смена через (сек):", "Chang
 const char* SETTING_ANIM_ARRAY[] = {"Автоцикл,Обычный,Перебор,Кроссфейд", "Auto cycle,None,Sequential,Crossfade"};
 const char* DISPLAY_MODE_ANIM_NAME[] = {"Анимация режимов:", "Mode change animation:"};
 const char* DISPLAY_MODE_ANIM_ARRAY[] = {"Случайная,Слева направо,Справа налево,К центру,От центра,Случ. лампы,Чётн->нечётн,Нечётн->чётн,Перебор цифр,Кроссфейд,-> LTR,<- RTL,Случ. перебор", "Random,Left to right,Right to left,To center,From center,Random tubes,Even then odd,Odd then even,Digit switch,Crossfade,Marquee LTR,Marquee RTL,Random digit flip"};
+const char* DISPLAY_DOTS_ANIM_NAME[] = {"Анимация точек IV-13:", "IV-13 dots animation:"};
+const char* DISPLAY_DOTS_ANIM_ARRAY[] = {"Бегущая,Две точки,Попеременно", "Running,Two dots,Alternate"};
+const char* DISPLAY_DOTS_RANDOM_SWITCH[] = {"Случайные точки", "Random dots"};
 
 const char* SETTING_WEB_AUTH_NAME[] = {"Защита веб-интерфейса", "Web interface security"};
 const char* SETTING_WEB_AUTH_PASSWORD[] = {"Новый пароль:", "New password:"};

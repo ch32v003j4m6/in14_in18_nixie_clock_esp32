@@ -287,8 +287,115 @@ void init_timers(){
   timerAlarmEnable(vemlTimer);
 }
 
+#ifdef IV_13
+uint8_t getCharCode(char symb)
+{
+  uint8_t code = (uint8_t)symb;
+  if (code < 32 || code > 176) return 0;
+  if (code >= 97 && code <= 175) {
+    if (code <= 122) code -= 32;
+    else code -= 26;
+  }
+  if (code == 176) code -= 75;
+  return pgm_read_byte(_segCharMap + (code - 32));
+}
+
+void iv13ApplyDisplaySymbols(char out[], bool allowTransition)
+{
+  if (display == 0 || mydata.ap_mode || (!allowTransition && (off_effects != 0 || on_effects != 0))) return;
+
+  int firstDigit = -1;
+  int lastDigit = -1;
+  for (byte i = 0; i < 6; i++) {
+    if (out[i] >= '0' && out[i] <= '9') {
+      if (firstDigit < 0) firstDigit = i;
+      lastDigit = i;
+    }
+  }
+
+  if (lamp_dot_hv31 && firstDigit > 0) out[firstDigit - 1] = '-';
+
+  if (lamp_celsius_hv31 || lamp_percent_hv32) {
+    char unit = lamp_percent_hv32 ? '%' : 'C';
+    if (lastDigit >= 0 && lastDigit < 5) out[lastDigit + 1] = unit;
+    else if (firstDigit > 0 && out[firstDigit - 1] == ' ') out[firstDigit - 1] = unit;
+  }
+}
+
+void iv13CharsFromNixie(const int src[], char out[], bool symbols, bool allowTransition)
+{
+  for (byte i = 0; i < 6; i++) {
+    if (src[i] >= 0 && src[i] <= 9) out[i] = '0' + src[i];
+    else out[i] = ' ';
+  }
+  out[6] = '\0';
+  if (mydata.ap_mode) {
+    for (byte i = 0; i < 6; i++) out[i] = ' ';
+  } else if (symbols) {
+    iv13ApplyDisplaySymbols(out, allowTransition);
+  }
+}
+
+void set_dec_buffer()
+{
+  if (seg_anim_active) return;
+  iv13CharsFromNixie(Nixie, buffer, true, false);
+  for (byte i = 0; i < 6; i++) dec_buffer[i] = getCharCode(buffer[i]);
+}
+
+void RunDots()
+{
+  if (mydata.dots_switch && DotRandomTimer.isReady()) mydata.iv13_dots_anim = random(0, 3);
+  if (display != 0 || !timeon) return;
+
+  byte first = mydata.seconds_switch ? 0 : 1;
+  byte last = mydata.seconds_switch ? 5 : 4;
+  if (dmoove < first || dmoove > last) dmoove = dmooveright ? first : last;
+
+  switch (mydata.iv13_dots_anim) {
+    case 0:
+      if (DotTimer.isReady()) {
+        if (dmooveright) dmoove++;
+        if (dmooveleft) dmoove--;
+        if (dmoove >= last) {
+          dmoove = last;
+          dmooveleft = true;
+          dmooveright = false;
+        }
+        if (dmoove <= first) {
+          dmoove = first;
+          dmooveleft = false;
+          dmooveright = true;
+        }
+      }
+      if (dmoove >= 0 && dmoove < 6) dec_buffer[dmoove] |= 0b00000001;
+      break;
+    case 1:
+      if (second & 0x01) {
+        dec_buffer[2] |= 0b00000001;
+        dec_buffer[3] |= 0b00000001;
+      }
+      break;
+    case 2:
+      if (second & 0x01) dec_buffer[2] |= 0b00000001;
+      else dec_buffer[3] |= 0b00000001;
+      break;
+  }
+}
+#endif
+
 void UpdateDisplay()
 {
+#ifdef IV_13
+  set_dec_buffer();
+  RunDots();
+  hspi->beginTransaction(SPISettings(100000, MSBFIRST, SPI_MODE3));
+  for (int8_t i = 5; i >= 0; i--) hspi->transfer(dec_buffer[i]);
+  hspi->endTransaction();
+  CS_ON_HSPI;
+  CS_OFF_HSPI;
+  return;
+#else
   uint32_t hv5222_1 = 0, hv5222_2 = 0, hv5222_3 = 0;
 
   bufer[5] = masshv5522[Nixie[5]];
@@ -369,6 +476,7 @@ void UpdateDisplay()
 
   hspi->endTransaction();
   CS_ON_HSPI;
+#endif
 }
 
 void SetNixieBufer()

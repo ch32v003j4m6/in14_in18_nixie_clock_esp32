@@ -90,6 +90,9 @@ memset(log_entries, 0, sizeof(log_entries));
     mydata.reboot_hour = 3;
   }
   if (mydata.animdots > 12) mydata.animdots = 0;
+#ifdef IV_13
+  if (mydata.iv13_dots_anim > 2) mydata.iv13_dots_anim = 1;
+#endif
   if (mydata.autoshow_slots > 5) mydata.autoshow_slots = 5;
   if (mydata.autoshow_select[0] != 0) {
     byte slots = mydata.autoshow_slots;
@@ -128,8 +131,12 @@ memset(log_entries, 0, sizeof(log_entries));
   ui.start();
 
   pinMode(HSPI_SS, OUTPUT);
+#ifdef IV_13
+  pinMode(G, OUTPUT);
+#else
   pinMode(BL, OUTPUT);
   digitalWrite(BL, 1);
+#endif
 
   hspi = new SPIClass(HSPI);
   hspi->begin(HSPI_SCLK, HSPI_MISO, HSPI_MOSI, HSPI_SS);
@@ -152,19 +159,38 @@ memset(log_entries, 0, sizeof(log_entries));
   }
   if (mydata.ws2812_br_ranges > 6) mydata.ws2812_br_ranges = 6;
   if (mydata.nixie_lux_min[0] == 0 && mydata.nixie_lux_max[0] == 0) {
-    mydata.nixie_lux_min[0] = 0; mydata.nixie_lux_max[0] = 12; mydata.nixie_bright_val[0] = 15;
-    mydata.nixie_lux_min[1] = 15; mydata.nixie_lux_max[1] = 47; mydata.nixie_bright_val[1] = 40;
-    mydata.nixie_lux_min[2] = 50; mydata.nixie_lux_max[2] = 97; mydata.nixie_bright_val[2] = 80;
-    mydata.nixie_lux_min[3] = 100; mydata.nixie_lux_max[3] = 297; mydata.nixie_bright_val[3] = 150;
-    mydata.nixie_lux_min[4] = 300; mydata.nixie_lux_max[4] = 697; mydata.nixie_bright_val[4] = 200;
-    mydata.nixie_lux_min[5] = 700; mydata.nixie_lux_max[5] = 15000; mydata.nixie_bright_val[5] = 255;
+    mydata.nixie_lux_min[0] = 0; mydata.nixie_lux_max[0] = 12; mydata.nixie_bright_val[0] = brigh_values[0];
+    mydata.nixie_lux_min[1] = 15; mydata.nixie_lux_max[1] = 47; mydata.nixie_bright_val[1] = brigh_values[1];
+    mydata.nixie_lux_min[2] = 50; mydata.nixie_lux_max[2] = 97; mydata.nixie_bright_val[2] = brigh_values[2];
+    mydata.nixie_lux_min[3] = 100; mydata.nixie_lux_max[3] = 297; mydata.nixie_bright_val[3] = brigh_values[3];
+    mydata.nixie_lux_min[4] = 300; mydata.nixie_lux_max[4] = 697; mydata.nixie_bright_val[4] = brigh_values[4];
+    mydata.nixie_lux_min[5] = 700; mydata.nixie_lux_max[5] = 15000; mydata.nixie_bright_val[5] = brigh_values[5];
   }
+#ifdef IV_13
+  bool iv13_bright_reset = mydata.nixie_bright_val[0] <= mydata.nixie_bright_val[5];
+  for (byte i = 0; i < num_ranges; i++) {
+    if (mydata.nixie_lux_max[i] <= mydata.nixie_lux_min[i]) iv13_bright_reset = true;
+  }
+  if (iv13_bright_reset) {
+    mydata.nixie_lux_min[0] = 0; mydata.nixie_lux_max[0] = 12; mydata.nixie_bright_val[0] = brigh_values[0];
+    mydata.nixie_lux_min[1] = 15; mydata.nixie_lux_max[1] = 47; mydata.nixie_bright_val[1] = brigh_values[1];
+    mydata.nixie_lux_min[2] = 50; mydata.nixie_lux_max[2] = 97; mydata.nixie_bright_val[2] = brigh_values[2];
+    mydata.nixie_lux_min[3] = 100; mydata.nixie_lux_max[3] = 297; mydata.nixie_bright_val[3] = brigh_values[3];
+    mydata.nixie_lux_min[4] = 300; mydata.nixie_lux_max[4] = 697; mydata.nixie_bright_val[4] = brigh_values[4];
+    mydata.nixie_lux_min[5] = 700; mydata.nixie_lux_max[5] = 15000; mydata.nixie_bright_val[5] = brigh_values[5];
+    fd.updateNow();
+  }
+#endif
 
   ws2812_set_brightness(mydata.ws2812_enable ? mydata.ws2812_brightness : 0);
 
   ledcSetup(PWM_CHANNEL, PWM_FREQ, PWM_RESOLUTION);
   ledcAttachPin(LED_OUTPUT_PIN, PWM_CHANNEL);
+#ifdef IV_13
+  ledcWrite(PWM_CHANNEL, 0);
+#else
   ledcWrite(PWM_CHANNEL, 255);
+#endif
 
 
 
