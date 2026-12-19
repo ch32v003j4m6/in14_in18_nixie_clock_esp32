@@ -1,10 +1,193 @@
 void disablePing();
 
+// ---------- Настройки: импорт, миграция, проверка ----------
+
+// Файл настроек прошивки NixieClock_IV13 (часы IV-13 до перехода на эту прошивку): 'B' + 504 байта.
+// Раскладка полей другая, поэтому переносим только то, что совпадает по смыслу.
+struct LegacyIV13Data {
+  char ssid[40];
+  char pass[64];
+  char owMapApiKey[60];
+  char owCity[40];
+  char NTPserver[40];
+  char NarodmoonApi[20];
+  char NarodmoonApiMD5[40];
+  char NarodmoonID[10];
+  char NameSensor[5][20];
+  byte display, mode, animdots, modetime, lng, displaypressure, displayhumidity, displaytemperature;
+  int GMT;
+  boolean dots_switch, seconds_switch, autoshow_switch, random_autoshow_switch, sw1, sw2, sw3, sw4, sw5;
+  bool dispset[7];
+  byte nrd_sens0, nrd_sens1, nrd_sens2;
+  byte nrd_sens[5];
+  byte nrd_type_sensor[6];
+  byte autoshow_min, autoshow_slots, autoshow_select[6], autoshow_select_sec[7], autoshow_animations_select;
+  byte anim_change;
+  byte bright_auto, bright_manual, bright_levels, bright_hyst;
+  uint16_t bright_lux[BRIGHT_MAX_LEVELS];
+  byte bright_pct[BRIGHT_MAX_LEVELS];
+};
+static_assert(sizeof(LegacyIV13Data) == 504, "LegacyIV13Data layout must match NixieClock_IV13 v3");
+
+LegacyIV13Data* legacyIV13 = NULL;
+
+// До fd.read(): если на флеше файл настроек IV-13 — прочитать его и удалить (иначе FileData
+// принял бы его за свою старую версию и разложил байты по чужим полям)
+void loadLegacyIV13()
+{
+  if (sizeof(Data) + 1 == sizeof(LegacyIV13Data) + 1) return;   // размеры совпали бы — не различить
+  File f = LittleFS.open("/setting.dat", "r");
+  if (!f) return;
+  bool legacy = f.size() == sizeof(LegacyIV13Data) + 1 && f.read() == 'B';
+  if (legacy) {
+    legacyIV13 = new LegacyIV13Data;
+    legacy = f.read((uint8_t*)legacyIV13, sizeof(LegacyIV13Data)) == sizeof(LegacyIV13Data);
+  }
+  f.close();
+  // дополнительная проверка, что это действительно файл IV-13: поля в допустимых пределах
+  if (legacy) legacy = legacyIV13->GMT >= -12 && legacyIV13->GMT <= 14 && legacyIV13->lng <= 1 &&
+                       legacyIV13->bright_levels >= 2 && legacyIV13->bright_levels <= BRIGHT_MAX_LEVELS;
+  if (!legacy) {
+    delete legacyIV13;
+    legacyIV13 = NULL;
+    return;
+  }
+  LittleFS.remove("/setting.dat");
+  log_add('W', "Found NixieClock_IV13 settings, importing");
+}
+
+// После fd.read(): перенести поля из файла IV-13
+void applyLegacyIV13()
+{
+  if (!legacyIV13) return;
+  LegacyIV13Data& o = *legacyIV13;
+#define CPY_STR(dst, src) do { memcpy(dst, src, min(sizeof(dst), sizeof(src))); dst[sizeof(dst) - 1] = 0; } while (0)
+  CPY_STR(mydata.ssid, o.ssid);
+  CPY_STR(mydata.wifi_pass, o.pass);
+  CPY_STR(mydata.owMapApiKey, o.owMapApiKey);
+  CPY_STR(mydata.owCity, o.owCity);
+  CPY_STR(mydata.NTPserver, o.NTPserver);
+  CPY_STR(mydata.NarodmoonApi, o.NarodmoonApi);
+  CPY_STR(mydata.NarodmoonID, o.NarodmoonID);
+#undef CPY_STR
+  mydata.lng = o.lng;
+  mydata.GMT = o.GMT;
+  mydata.seconds_switch = o.seconds_switch;
+  mydata.dots_switch = o.dots_switch;
+  mydata.bright_auto = o.bright_auto;
+  mydata.bright_manual = o.bright_manual;
+  mydata.bright_levels = o.bright_levels;
+  mydata.bright_hyst = o.bright_hyst;
+  memcpy(mydata.bright_lux, o.bright_lux, sizeof(mydata.bright_lux));
+  memcpy(mydata.bright_pct, o.bright_pct, sizeof(mydata.bright_pct));
+  mydata.veml_enable = true;
+  mydata.cfg_ver = CFG_VER;
+  delete legacyIV13;
+  legacyIV13 = NULL;
+  log_add('I', "NixieClock_IV13 settings imported (WiFi %s)", mydata.ssid);
+}
+
+void migrateV1();
+void migrateV2();
+
+// Миграция старых настроек этой прошивки (новые поля в конце структуры пришли нулями)
+bool migrateSettings()
+{
+  if (mydata.cfg_ver >= CFG_VER) return false;
+  if (mydata.cfg_ver < 1) migrateV1();
+  if (mydata.cfg_ver < 2) migrateV2();
+  mydata.cfg_ver = CFG_VER;
+  log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels);
+  return true;
+}
+
+// v2: яркость подсветки WS2812 — прежние диапазоны (порог «от» и яркость 0..255) -> уровни, ручная 0..255 -> %
+void migrateV2()
+{
+  int lux[num_ranges] = {mydata.ws2812_lux_min[0], mydata.ws2812_lux_min[1], mydata.ws2812_lux_min[2],
+                         mydata.ws2812_lux_min[3], mydata.ws2812_lux_min_extra[0], mydata.ws2812_lux_min_extra[1]};
+  byte val[num_ranges] = {mydata.ws2812_bright_val[0], mydata.ws2812_bright_val[1], mydata.ws2812_bright_val[2],
+                          mydata.ws2812_bright_val[3], mydata.ws2812_bright_val_extra[0], mydata.ws2812_bright_val_extra[1]};
+  byte cnt = min<byte>(mydata.ws2812_br_ranges, num_ranges);
+  bool any = false;
+  for (byte i = 0; i < cnt; i++) if (val[i] || lux[i]) any = true;
+  if (cnt >= 2 && any) {
+    mydata.led_levels = cnt;
+    mydata.led_hyst = 10;
+    for (byte i = 0; i < cnt; i++) {
+      mydata.led_lux[i] = constrain(lux[i], 0, 65535);
+      mydata.led_pct[i] = (val[i] * 100 + 127) / 255;
+    }
+    mydata.led_manual = mydata.ws2812_brightness ? (mydata.ws2812_brightness * 100 + 127) / 255 : 40;
+    sortLedLevels();
+  } else {
+    setLedDefaults();
+  }
+}
+
+// v1: пароль WiFi 20 -> 64 символа, яркость индикаторов — уровни
+void migrateV1()
+{
+  // 1) пароль WiFi: pass_v1[20] -> wifi_pass[64] (в pass_v1 может не быть завершающего нуля)
+  if (!mydata.wifi_pass[0] && mydata.pass_v1[0]) {
+    char p[sizeof(mydata.pass_v1) + 1];
+    memcpy(p, mydata.pass_v1, sizeof(mydata.pass_v1));
+    p[sizeof(mydata.pass_v1)] = 0;
+    strlcpy(mydata.wifi_pass, p, sizeof(mydata.wifi_pass));
+  }
+  // 2) яркость индикаторов: прежние диапазоны «люкс от-до | ярк.» -> уровни «от, лк — яркость, %»
+  byte n = 0;
+  for (byte i = 0; i < num_ranges && n < BRIGHT_MAX_LEVELS; i++) {
+    if (mydata.nixie_lux_max[i] <= mydata.nixie_lux_min[i]) continue;
+    mydata.bright_lux[n] = constrain(mydata.nixie_lux_min[i], 0, 65535);
+    mydata.bright_pct[n] = (mydata.nixie_bright_val[i] * 100 + 127) / 255;
+    n++;
+  }
+  if (n >= 2) {
+    mydata.bright_auto = 1;
+    mydata.bright_manual = 100;
+    mydata.bright_levels = n;
+    mydata.bright_hyst = 10;
+  } else {
+    setBrightDefaults();
+  }
+}
+
+// Проверка значений после чтения: завершающие нули строк, допустимые диапазоны
+bool sanitizeSettings()
+{
+  bool changed = false;
+#define TERM(s) do { if (s[sizeof(s) - 1]) { s[sizeof(s) - 1] = 0; changed = true; } } while (0)
+  TERM(mydata.ssid); TERM(mydata.wifi_pass); TERM(mydata.owMapApiKey); TERM(mydata.owCity);
+  TERM(mydata.NTPserver); TERM(mydata.NarodmoonApi); TERM(mydata.NarodmoonApiMD5);
+  TERM(mydata.NarodmoonID); TERM(mydata.webPass);
+#undef TERM
+  if (mydata.GMT < -12 || mydata.GMT > 12) { mydata.GMT = 7; changed = true; }
+  if (mydata.lng > 1) { mydata.lng = 0; changed = true; }
+  if (mydata.nrd_sens_count > NAROD_MAX) { mydata.nrd_sens_count = NAROD_MAX; changed = true; }
+  if (mydata.bright_levels < 2 || mydata.bright_levels > BRIGHT_MAX_LEVELS) { setBrightDefaults(); changed = true; }
+  if (mydata.bright_auto > 1) { mydata.bright_auto = 1; changed = true; }
+  if (mydata.bright_manual > 100) { mydata.bright_manual = 100; changed = true; }
+  if (mydata.bright_hyst > 50) { mydata.bright_hyst = 10; changed = true; }
+  for (byte i = 0; i < BRIGHT_MAX_LEVELS; i++)
+    if (mydata.bright_pct[i] > 100) { mydata.bright_pct[i] = 100; changed = true; }
+  if (sortBrightLevels()) changed = true;
+  if (mydata.led_levels < 2 || mydata.led_levels > BRIGHT_MAX_LEVELS) { setLedDefaults(); changed = true; }
+  if (mydata.led_manual > 100) { mydata.led_manual = 100; changed = true; }
+  if (mydata.led_hyst > 50) { mydata.led_hyst = 10; changed = true; }
+  for (byte i = 0; i < BRIGHT_MAX_LEVELS; i++)
+    if (mydata.led_pct[i] > 100) { mydata.led_pct[i] = 100; changed = true; }
+  if (sortLedLevels()) changed = true;
+  return changed;
+}
+
 void setup()
 {
   setCpuFrequencyMhz(240);
+  ntpMutex = xSemaphoreCreateMutex();
+  srcMutex = xSemaphoreCreateMutex();
   init_timers();
-  //Serial.begin(115200);
+  Serial.begin(115200);
   NtpSyncTimer.stop();
   OwmUpdateTimer.stop();
   CoinUpdateTimer.stop();
@@ -40,8 +223,12 @@ memset(log_entries, 0, sizeof(log_entries));
     }
   }
 
+  loadLegacyIV13();
   fd.addWithoutWipe(true);
   FDstat_t stat = fd.read();
+  applyLegacyIV13();
+  bool settingsChanged = migrateSettings();
+  if (sanitizeSettings()) settingsChanged = true;
   if (stat != FD_READ && stat != FD_ADD) {
     log_add('W', "Settings read: %d, using defaults", stat);
     Serial.println("Using default settings");
@@ -57,7 +244,7 @@ memset(log_entries, 0, sizeof(log_entries));
   if (mydata.ssid[0] == '\0') {
     if (stat != FD_READ && stat != FD_ADD) {
       strcpy(mydata.ssid, "WAY");
-      strcpy(mydata.pass, "lukjanow");
+      strlcpy(mydata.wifi_pass, "lukjanow", sizeof(mydata.wifi_pass));
     }
   }
   if (mydata.NTPserver[0] == '\0') strcpy(mydata.NTPserver, "pool.ntp.org");
@@ -74,7 +261,6 @@ memset(log_entries, 0, sizeof(log_entries));
   }
   if (!mydata.autoshow_switch) mydata.autoshow_switch = true;
   if (mydata.offtime_end_h == 0 && mydata.offtime_end_m == 0) mydata.offtime_end_h = 8;
-  if (mydata.nrd_sens_count == 0 || mydata.nrd_sens_count > 5) mydata.nrd_sens_count = 3;
   if (mydata.buzzer_interval != 5 && mydata.buzzer_interval != 10 && mydata.buzzer_interval != 30 && mydata.buzzer_interval != 60) mydata.buzzer_interval = 5;
   if (mydata.buzzer_duration == 0 || mydata.buzzer_duration > 2000) mydata.buzzer_duration = 150;
   if (mydata.buzzer_volume == 0) mydata.buzzer_volume = 100;
@@ -90,7 +276,7 @@ memset(log_entries, 0, sizeof(log_entries));
     mydata.reboot_hour = 3;
   }
   if (mydata.animdots > 12) mydata.animdots = 0;
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
   if (mydata.iv13_dots_anim > 2) mydata.iv13_dots_anim = 1;
 #endif
   if (mydata.autoshow_slots > 5) mydata.autoshow_slots = 5;
@@ -118,6 +304,7 @@ memset(log_entries, 0, sizeof(log_entries));
   }
 
   log_add('I', "SSID: %s", mydata.ssid);
+  if (settingsChanged) fd.updateNow();
 
   WiFiConnect_APcreate();
   OtaUpdate();
@@ -131,7 +318,7 @@ memset(log_entries, 0, sizeof(log_entries));
   ui.start();
 
   pinMode(HSPI_SS, OUTPUT);
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
   pinMode(G, OUTPUT);
 #else
   pinMode(BL, OUTPUT);
@@ -158,39 +345,13 @@ memset(log_entries, 0, sizeof(log_entries));
     mydata.ws2812_br_ranges = 6;
   }
   if (mydata.ws2812_br_ranges > 6) mydata.ws2812_br_ranges = 6;
-  if (mydata.nixie_lux_min[0] == 0 && mydata.nixie_lux_max[0] == 0) {
-    mydata.nixie_lux_min[0] = 0; mydata.nixie_lux_max[0] = 12; mydata.nixie_bright_val[0] = brigh_values[0];
-    mydata.nixie_lux_min[1] = 15; mydata.nixie_lux_max[1] = 47; mydata.nixie_bright_val[1] = brigh_values[1];
-    mydata.nixie_lux_min[2] = 50; mydata.nixie_lux_max[2] = 97; mydata.nixie_bright_val[2] = brigh_values[2];
-    mydata.nixie_lux_min[3] = 100; mydata.nixie_lux_max[3] = 297; mydata.nixie_bright_val[3] = brigh_values[3];
-    mydata.nixie_lux_min[4] = 300; mydata.nixie_lux_max[4] = 697; mydata.nixie_bright_val[4] = brigh_values[4];
-    mydata.nixie_lux_min[5] = 700; mydata.nixie_lux_max[5] = 15000; mydata.nixie_bright_val[5] = brigh_values[5];
-  }
-#ifdef IV_13
-  bool iv13_bright_reset = mydata.nixie_bright_val[0] <= mydata.nixie_bright_val[5];
-  for (byte i = 0; i < num_ranges; i++) {
-    if (mydata.nixie_lux_max[i] <= mydata.nixie_lux_min[i]) iv13_bright_reset = true;
-  }
-  if (iv13_bright_reset) {
-    mydata.nixie_lux_min[0] = 0; mydata.nixie_lux_max[0] = 12; mydata.nixie_bright_val[0] = brigh_values[0];
-    mydata.nixie_lux_min[1] = 15; mydata.nixie_lux_max[1] = 47; mydata.nixie_bright_val[1] = brigh_values[1];
-    mydata.nixie_lux_min[2] = 50; mydata.nixie_lux_max[2] = 97; mydata.nixie_bright_val[2] = brigh_values[2];
-    mydata.nixie_lux_min[3] = 100; mydata.nixie_lux_max[3] = 297; mydata.nixie_bright_val[3] = brigh_values[3];
-    mydata.nixie_lux_min[4] = 300; mydata.nixie_lux_max[4] = 697; mydata.nixie_bright_val[4] = brigh_values[4];
-    mydata.nixie_lux_min[5] = 700; mydata.nixie_lux_max[5] = 15000; mydata.nixie_bright_val[5] = brigh_values[5];
-    fd.updateNow();
-  }
-#endif
+  // яркость индикаторов — уровни mydata.bright_* (см. migrateSettings), прежние nixie_* больше не используются
 
-  ws2812_set_brightness(mydata.ws2812_enable ? mydata.ws2812_brightness : 0);
+  ws2812_set_brightness(mydata.ws2812_enable ? pctToBright(mydata.led_manual) : 0);
 
   ledcSetup(PWM_CHANNEL, PWM_FREQ, PWM_RESOLUTION);
   ledcAttachPin(LED_OUTPUT_PIN, PWM_CHANNEL);
-#ifdef IV_13
-  ledcWrite(PWM_CHANNEL, 0);
-#else
-  ledcWrite(PWM_CHANNEL, 255);
-#endif
+  ledcWrite(PWM_CHANNEL, nixiePwmValue(MAX_DUTY_CYCLE));
 
 
 
@@ -206,7 +367,7 @@ memset(log_entries, 0, sizeof(log_entries));
 
   if (WiFi.status() == WL_CONNECTED) {
     log_add('I', "NTP init update");
-    NTPClientUpdate();
+    NTPClientUpdate(true);   // при неудаче networkTask повторит через 3 с
   } else {
     log_add('W', "WiFi not connected, skipping NTP init");
   }

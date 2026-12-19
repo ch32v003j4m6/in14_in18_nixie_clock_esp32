@@ -25,16 +25,58 @@ void updateCryptoRates()
   log_add('I', "Rates update BTC=%d ETH=%d USD/RUB=%d", pricebtc, priceeth, usdRubRate);
 }
 
-static timerMinim narodmonTimer(300000);
-String NarodmonSensorNames;
-int nrd_values[5];
-String nrd_names[5];
+#define NARODMON_UPDATE_INTERVAL 300000UL
+#define NARODMON_RETRY_INTERVAL 30000UL
+static timerMinim narodmonTimer(NARODMON_UPDATE_INTERVAL);
+int nrd_values[NAROD_MAX];        // округлённые значения для индикаторов (индекс = порядок в narod_sensors)
+byte nrd_kind[NAROD_MAX];         // вид датчика NK_* (для значков °C / %)
 
-void narodmonUpdate()
+// Убираем символы, ломающие список GP.SELECT (запятая) и HTML-разметку страницы
+void cleanName(char* s) {
+  for (; *s; s++) if (*s == ',' || *s == '<' || *s == '>' || *s == '"' || *s == '\'' || *s == '&') *s = ' ';
+}
+
+// Вид датчика narodmon: по коду type из API (1 — t, 2 — RH, 3 — давление),
+// при неизвестном коде — по единице измерения
+byte narodKind(byte type, const char* unit) {
+  if (type == 1) return NK_TEMP;
+  if (type == 2) return NK_HUM;
+  if (type == 3) return NK_PRESS;
+  if (!strcmp(unit, "°") || !strcmp(unit, "°C")) return NK_TEMP;
+  if (!strcmp(unit, "%")) return NK_HUM;
+  if (strstr(unit, "mmHg") || strstr(unit, "hPa") || strstr(unit, "мм") || strstr(unit, "гПа")) return NK_PRESS;
+  if (!strcmp(unit, "dBm")) return NK_SIGNAL;
+  return NK_OTHER;
+}
+
+// Значение для веб-интерфейса: "-14.1°", "748.6 mmHg"
+String narodWebValue(const NarodSensor& s) {
+  String out = String(s.value, 1);
+  if (strcmp(s.unit, "°") && strcmp(s.unit, "%")) out += ' ';
+  out += s.unit;
+  return out;
+}
+
+void narodSetStatus(const char* msg) {
+  if (srcMutex) xSemaphoreTake(srcMutex, portMAX_DELAY);
+  strlcpy(narod_status, msg, sizeof(narod_status));
+  if (srcMutex) xSemaphoreGive(srcMutex);
+}
+
+void narodmonRetryLater(const char* msg) {
+  narodSetStatus(msg);
+  narodmonTimer.setInterval(NARODMON_RETRY_INTERVAL);
+  narodmonTimer.reset();
+}
+
+// Опрос прибора narodmon.ru: все датчики прибора находятся автоматически (до NAROD_MAX),
+// вид определяется по коду type / единице, порядок — по id датчика (не меняется между запросами).
+// force — опросить сразу (кнопка «Обновить», смена ключа или ID)
+void narodmonUpdate(bool force)
 {
   if (WiFi.status() != WL_CONNECTED) return;
   static bool firstRun = true;
-  if (!firstRun && !narodmonTimer.isReady()) return;
+  if (!force && !firstRun && !narodmonTimer.isReady()) return;
   firstRun = false;
   if (strlen(mydata.NarodmoonID) == 0 || strlen(mydata.NarodmoonApi) == 0) return;
 
@@ -52,15 +94,21 @@ void narodmonUpdate()
   http.addHeader("Content-Type", "application/json");
   http.addHeader("Narodmon-Api-Key", mydata.NarodmoonApi);
   http.addHeader("User-Agent", "NixieClock");
+  http.setConnectTimeout(5000);
   http.setTimeout(5000);
 
   unsigned long t = millis();
   int httpCode = http.POST(body);
-  String payload = "{}";
+  String payload;
   if (httpCode == HTTP_CODE_OK) {
     payload = http.getString();
   } else {
     log_add('W', "Narodmon HTTP %d", httpCode);
+    http.end();
+    char msg[40];
+    snprintf(msg, sizeof(msg), "HTTP error %d", httpCode);
+    narodmonRetryLater(msg);
+    return;
   }
   http.end();
   log_add('D', "Narodmon %dms", millis() - t);
@@ -68,59 +116,72 @@ void narodmonUpdate()
   JSONVar json = JSON.parse(payload);
   if (JSON.typeof(json) == "undefined") {
     log_add('W', "Narodmon JSON parse failed, raw: %.80s", payload.c_str());
-    narodmonTimer.reset();
+    narodmonRetryLater("Bad response");
     return;
   }
-
+  if (JSON.typeof(json["error"]) == "string") {            // неверный ключ, нет доступа к прибору и т.п.
+    char msg[64];
+    snprintf(msg, sizeof(msg), "%s", (const char*)json["error"]);
+    log_add('W', "Narodmon error: %s", msg);
+    narodmonRetryLater(msg);
+    return;
+  }
   if (JSON.typeof(json["devices"]) == "undefined" || json["devices"].length() == 0) {
     log_add('W', "Narodmon no devices in response");
-    narodmonTimer.reset();
+    narodmonRetryLater("Device not found");
     return;
   }
 
-  JSONVar sensors = json["devices"][0]["sensors"];
+  JSONVar dev = json["devices"][0];
+  JSONVar sensors = dev["sensors"];
   if (JSON.typeof(sensors) == "undefined") {
     log_add('W', "Narodmon no sensors in device");
-    narodmonTimer.reset();
+    narodmonRetryLater("No sensors");
     return;
   }
 
-  for (byte i = 0; i < mydata.nrd_sens_count; i++) {
-    byte idx = mydata.nrd_sens[i];
-    if (idx >= sensors.length()) continue;
-    JSONVar s = sensors[idx];
-    if (JSON.typeof(s) == "undefined") continue;
-    if (JSON.typeof(s["value"]) == "undefined") continue;
-
-    int val = (int)s["value"];
-    nrd_values[i] = val;
-    const char* n = (const char*)s["name"];
-    nrd_names[i] = n ? String(n) : "";
-    const char* u = (const char*)s["unit"];
-    String unit = u ? String(u) : "";
-    if (unit == "°") unit = "*";
-    else if (unit == "mmHg") unit = "mHg";
-
-    SensorsAutoShow[i] = "," + String(val) + unit;
-    SensorsDisplay[i] = String(val) + unit;
-  }
-
-  NarodmonSensorNames = "";
-  for (byte i = 0; i < sensors.length(); i++) {
+  NarodSensor tmp[NAROD_MAX];
+  byte n = 0;
+  for (int i = 0; i < sensors.length() && n < NAROD_MAX; i++) {
     JSONVar s = sensors[i];
-    if (JSON.typeof(s) == "undefined") continue;
-    int val = (int)s["value"];
-    const char* n = (const char*)s["name"];
-    const char* u = (const char*)s["unit"];
-    String unit = u ? String(u) : "";
-    if (unit == "°") unit = "*";
-    else if (unit == "mmHg") unit = "mHg";
-    String name = n ? String(n) : String(i);
-    if (i > 0) NarodmonSensorNames += ",";
-    NarodmonSensorNames += String(i) + ": " + String(val) + unit + " " + name;
+    if (JSON.typeof(s) == "undefined" || JSON.typeof(s["value"]) != "number") continue;  // датчик без значения
+    NarodSensor& d = tmp[n];
+    memset(&d, 0, sizeof(d));
+    d.id = JSON.typeof(s["id"]) == "number" ? (uint32_t)(double)s["id"] : (uint32_t)i;
+    d.type = JSON.typeof(s["type"]) == "number" ? (byte)(int)s["type"] : 0;
+    d.value = (float)(double)s["value"];
+    if (JSON.typeof(s["name"]) == "string") strlcpy(d.name, (const char*)s["name"], sizeof(d.name));
+    if (JSON.typeof(s["unit"]) == "string") strlcpy(d.unit, (const char*)s["unit"], sizeof(d.unit));
+    if (!d.name[0]) snprintf(d.name, sizeof(d.name), "%lu", (unsigned long)d.id);
+    cleanName(d.name);
+    cleanName(d.unit);
+    n++;
   }
-  log_add('I', "Narodmon sensors: %s", NarodmonSensorNames.c_str());
-  log_add('I', "Narodmon update OK");
+  // по id датчика — порядок в списках автопоказа не меняется от запроса к запросу
+  for (byte i = 1; i < n; i++)
+    for (byte j = i; j > 0 && tmp[j].id < tmp[j - 1].id; j--) { NarodSensor x = tmp[j]; tmp[j] = tmp[j - 1]; tmp[j - 1] = x; }
+
+  if (srcMutex) xSemaphoreTake(srcMutex, portMAX_DELAY);
+  memcpy(narod_sensors, tmp, sizeof(NarodSensor) * n);
+  narod_count = n;
+  for (byte i = 0; i < NAROD_MAX; i++) {
+    nrd_values[i] = i < n ? (int)lroundf(tmp[i].value) : 0;
+    nrd_kind[i] = i < n ? narodKind(tmp[i].type, tmp[i].unit) : NK_OTHER;
+  }
+  narod_dev_name[0] = 0;
+  if (JSON.typeof(dev["name"]) == "string") {
+    strlcpy(narod_dev_name, (const char*)dev["name"], sizeof(narod_dev_name));
+    cleanName(narod_dev_name);
+  }
+  narod_status[0] = 0;
+  if (srcMutex) xSemaphoreGive(srcMutex);
+
+  if (mydata.nrd_sens_count != n) {   // запоминаем число датчиков: по нему при загрузке проверяются слоты автопоказа
+    mydata.nrd_sens_count = n;
+    fd.update();
+  }
+  log_add('I', "Narodmon: %d sensors on device %s", n, mydata.NarodmoonID);
+  narodmonTimer.setInterval(NARODMON_UPDATE_INTERVAL);
   narodmonTimer.reset();
 }
 
@@ -154,7 +215,7 @@ void getTemp2(byte i)
     SensorsDisplay[5] = String(oppressure) + "mHg";
     SensorsDisplay[6] = String(ophumidity) + "%";
   } else if (i == 1) {
-    narodmonUpdate();
+    narodmonUpdate(true);
   }
 }
 
@@ -190,16 +251,25 @@ void rebuildSensorsAutoShowSelect()
     hasItem = true;
   }
 
-  for (byte k = 0; k < mydata.nrd_sens_count; k++) {
-    String item = SensorsAutoShow[k];
-    while (item.startsWith(",")) item.remove(0, 1);
-    if (item.length() == 0) item = "s" + String(k + 1);
+  // датчики narodmon: пока прибор не опрошен, показываем столько пунктов, сколько было при прошлом опросе
+  if (srcMutex) xSemaphoreTake(srcMutex, portMAX_DELAY);
+  byte nrdCount = narod_count ? narod_count : min<byte>(mydata.nrd_sens_count, NAROD_MAX);
+  for (byte k = 0; k < nrdCount; k++) {
+    String item;
+    if (k < narod_count) {
+      item = narodWebValue(narod_sensors[k]);
+      item += " ";
+      item += narod_sensors[k].name;
+    } else {
+      item = "narodmon " + String(k + 1);
+    }
     if (hasItem) SensorsAutoShowSelect2 += ",";
     SensorsAutoShowSelect2 += item;
     optionIdx++;
     if (optionIdx < sizeof(autoshow_value_map)) autoshow_value_map[optionIdx] = AUTOSHOW_SRC_NRD_BASE + k;
     hasItem = true;
   }
+  if (srcMutex) xSemaphoreGive(srcMutex);
   byte sel1 = mydata.autoshow_select[1];
   byte sel2 = mydata.autoshow_select[2];
   byte src1 = sel1 < sizeof(autoshow_value_map) ? autoshow_value_map[sel1] : AUTOSHOW_SRC_NONE;

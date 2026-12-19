@@ -252,7 +252,7 @@ void beginModeOffTransition(byte fromDisplay, byte toDisplay, DisplayModeState o
   off_effects = pickDisplayModeEffect();
   activeTransitionEffect = off_effects;
   Counter = 0;
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
   if (off_effects == 1 || off_effects == 2 || off_effects == 3) Counter = 5;
 #endif
   SwitchDisplayTimer.stop();
@@ -305,7 +305,7 @@ void completeOnEffect()
   startHoldTimerForCurrentDisplay();
 }
 
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
 void iv13SwitchEffects()
 {
   if (!mooveNixie.isReady()) return;
@@ -367,23 +367,39 @@ void iv13SwitchEffects()
     if (!seg_anim_active) {
       seg_anim_active = true;
       set_dec_buffer();
+#ifdef IV_20
+      for (byte i = 0; i < 6; i++) seg_current[i] = iv20_tube_buffer[i];
+#else
+      for (byte i = 0; i < 6; i++) seg_current[i] = dec_buffer[i];
+#endif
     }
     byte any = 0;
     for (byte i = 0; i < 6; i++) {
-      byte pat = dec_buffer[i] & 0xFE;
+#ifdef IV_20
+      uint16_t pat = seg_current[i] & ~IV20_SEG_DOT;
+#else
+      uint16_t pat = seg_current[i] & ~1UL;
+#endif
       if (pat) {
         any = 1;
-        byte bit = random(1, 8);
-        while (!(pat & (1 << bit))) bit = random(1, 8);
-        dec_buffer[i] &= ~(1 << bit);
+        byte bit = randomPatternBit(pat);
+        seg_current[i] &= ~(1UL << bit);
       }
     }
+#ifdef IV_20
+    for (byte i = 0; i < 6; i++) iv20_tube_buffer[i] = seg_current[i];
+#else
+    for (byte i = 0; i < 6; i++) dec_buffer[i] = seg_current[i];
+#endif
     if (!any) {
       off_effects = 0;
       prepareNextOnEffect();
       on_effects = 5;
       seg_inited = false;
-      memset(dec_buffer, 0, 6);
+      memset(dec_buffer, 0, sizeof(dec_buffer));
+#ifdef IV_20
+      memset(iv20_tube_buffer, 0, sizeof(iv20_tube_buffer));
+#endif
       Counter = 0;
     }
     return;
@@ -395,22 +411,32 @@ void iv13SwitchEffects()
       iv13CharsFromNixie(NixieBuffer, target, true, true);
       for (byte i = 0; i < 6; i++) {
         seg_current[i] = 0;
-        seg_target[i] = getCharCode(target[i]) & 0xFE;
-        dec_buffer[i] = 0;
+#ifdef IV_20
+        seg_target[i] = getCharCode(target[i]) & ~IV20_SEG_DOT;
+#else
+        seg_target[i] = getCharCode(target[i]) & ~1UL;
+#endif
       }
+      memset(dec_buffer, 0, sizeof(dec_buffer));
+#ifdef IV_20
+      memset(iv20_tube_buffer, 0, sizeof(iv20_tube_buffer));
+#endif
       seg_inited = true;
     }
     byte done = 1;
     for (byte i = 0; i < 6; i++) {
       if (seg_current[i] != seg_target[i]) {
         done = 0;
-        byte diff = seg_target[i] & ~seg_current[i];
-        byte bit = random(1, 8);
-        while (!(diff & (1 << bit))) bit = random(1, 8);
-        seg_current[i] |= (1 << bit);
-        dec_buffer[i] = seg_current[i];
+        uint16_t diff = seg_target[i] & ~seg_current[i];
+        byte bit = randomPatternBit(diff);
+        seg_current[i] |= (1UL << bit);
       }
     }
+#ifdef IV_20
+    for (byte i = 0; i < 6; i++) iv20_tube_buffer[i] = seg_current[i];
+#else
+    for (byte i = 0; i < 6; i++) dec_buffer[i] = seg_current[i];
+#endif
     if (done) {
       seg_anim_active = false;
       seg_inited = false;
@@ -423,7 +449,7 @@ void iv13SwitchEffects()
 
 void switch_effects()
 {
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
   if (off_effects == 1 || off_effects == 2 || off_effects == 3 || off_effects == 5 || on_effects == 1 || on_effects == 2 || on_effects == 3 || on_effects == 5) {
     iv13SwitchEffects();
     return;

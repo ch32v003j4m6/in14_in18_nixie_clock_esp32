@@ -1,50 +1,67 @@
-void TimeUpdate()
+// Синхронизация времени по NTP. Время меняется только при удачном ответе сервера:
+// при неудаче NTPClient возвращает время от millis() (например 07:00 при GMT+7), его брать нельзя.
+// force — запросить сервер сразу, иначе NTPClient сам решает по своему интервалу.
+bool TimeUpdate(bool force = false)
 {
-  bool ok = timeClient.update();
-  log_add('I', "NTP update: %s h=%d m=%d s=%d GMT=%d server=%s",
-          ok ? "OK" : "FAIL",
-          timeClient.getHours(), timeClient.getMinutes(), timeClient.getSeconds(),
-          mydata.GMT, mydata.NTPserver);
-  if (timeClient.getHours() != 0 || timeClient.getMinutes() != 0 || timeClient.getSeconds() != 0) {
-    hour = timeClient.getHours();
-    minute = timeClient.getMinutes();
-    second = timeClient.getSeconds();
+  if (ntpMutex) xSemaphoreTake(ntpMutex, portMAX_DELAY);
+  if (!ntp_begun) {
+    timeClient.begin();
+    ntp_begun = true;
   }
-
-  time_t epochTime = timeClient.getEpochTime();
-  struct tm* ntpTime = gmtime(&epochTime);
-  if (ntpTime) {
-    day = ntpTime->tm_mday;
-    dayOfMonth = ntpTime->tm_mday;
-    month = ntpTime->tm_mon;
-    year = ntpTime->tm_year - 100;
+  bool ok = (force || !time_synced) ? timeClient.forceUpdate() : timeClient.update();
+  unsigned long epoch = timeClient.getEpochTime();           // уже со смещением часового пояса
+  long offset = 3600L * mydata.GMT;
+  bool valid = ok && (long)(epoch - offset) >= 1700000000L;  // не раньше ноября 2023
+  if (valid) {
+    time_t t = (time_t)epoch;
+    struct tm* tmv = gmtime(&t);
+    if (tmv) {
+      hour = tmv->tm_hour;
+      minute = tmv->tm_min;
+      second = tmv->tm_sec;
+      day = tmv->tm_mday;
+      dayOfMonth = tmv->tm_mday;
+      month = tmv->tm_mon;
+      year = tmv->tm_year % 100;
+      time_synced = true;
+    } else {
+      valid = false;
+    }
   }
-
-  struct tm timeinfo;
-  if(!getLocalTime(&timeinfo)){
-    Serial.println("Failed to obtain time");
-    return;
-  }
-  if (timeinfo.tm_hour >= 0 && timeinfo.tm_min >= 0 && timeinfo.tm_sec >= 0) {
-    hour = timeinfo.tm_hour;
-    minute = timeinfo.tm_min;
-    second = timeinfo.tm_sec;
-    day = timeinfo.tm_mday;
-    month = timeinfo.tm_mon;
-    year = timeinfo.tm_year;
-    year = year % 100;
-  }
+  if (ntpMutex) xSemaphoreGive(ntpMutex);
+  if (valid) log_add('I', "NTP time %02d:%02d:%02d GMT%+d server=%s", hour, minute, second, mydata.GMT, mydata.NTPserver);
+  else log_add('W', "NTP update failed (server=%s)", mydata.NTPserver);
+  return valid;
 }
 
-void NTPClientUpdate()
+bool NTPClientUpdate(bool force = false)
 {
+  if (ntpMutex) xSemaphoreTake(ntpMutex, portMAX_DELAY);
   timeClient.setPoolServerName(mydata.NTPserver);
   timeClient.setTimeOffset(3600 * mydata.GMT);
-  TimeUpdate();
+  if (ntpMutex) xSemaphoreGive(ntpMutex);
+  return TimeUpdate(force);
+}
+
+// Если SSID в настройках потерян — берём последнюю сеть, которую ESP32 сам хранит в NVS
+// (WiFi.begin(ssid, pass) по умолчанию сохраняет её туда)
+void restoreWiFiFromNVS()
+{
+  wifi_config_t conf;
+  if (esp_wifi_get_config(WIFI_IF_STA, &conf) != ESP_OK || conf.sta.ssid[0] == 0) return;
+  char s[33], p[65];
+  memcpy(s, conf.sta.ssid, 32); s[32] = 0;
+  memcpy(p, conf.sta.password, 64); p[64] = 0;
+  strlcpy(mydata.ssid, s, sizeof(mydata.ssid));
+  strlcpy(mydata.wifi_pass, p, sizeof(mydata.wifi_pass));
+  fd.updateNow();
+  log_add('W', "WiFi credentials restored from NVS: %s", mydata.ssid);
 }
 
 bool initWiFi()
 {
+  WiFi.mode(WIFI_STA);  // нужен запущенный WiFi, чтобы прочитать сеть из NVS
+  if (mydata.ssid[0] == '\0') restoreWiFiFromNVS();
   if (mydata.ssid[0] == '\0') {
     Serial.println("SSID not defined");
     return false;
@@ -54,7 +71,7 @@ bool initWiFi()
   WiFi.setHostname(HOSTNAME);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(mydata.ssid, mydata.pass);
+  WiFi.begin(mydata.ssid, mydata.wifi_pass);
   Serial.println("Подключаемся к WiFi...");
   unsigned long currentMillis = millis();
   previousMillis = currentMillis;
@@ -64,6 +81,7 @@ bool initWiFi()
       Serial.println("Ошибка подключения к WIFI");
       return false;
     }
+    delay(50);
   }
   Serial.println(WiFi.localIP());
   mydata.ap_mode = false;
@@ -105,7 +123,7 @@ void WiFiAutoReconnectFromAP()
     mydata.ap_mode = false;
     ap_show_scroll = false;
     trying = false;
-    if (mydata.ntp_sync_enable) NTPClientUpdate();
+    ntp_request = true;  // синхронизирует networkTask, не блокируя этот цикл
     return;
   }
   if (trying) {
@@ -122,6 +140,9 @@ void WiFiAutoReconnectFromAP()
   }
   if (now - lastTry < 60000UL) return;
   lastTry = now;
+  // Пока к точке доступа кто-то подключён (например, настраивает WiFi) — не переключаем
+  // режим: попытка подключения в AP_STA может сменить канал и разорвать связь с клиентом
+  if (WiFi.softAPgetStationNum() > 0) return;
   tryStarted = now;
   trying = true;
   char HOSTNAME[30];
@@ -129,14 +150,16 @@ void WiFiAutoReconnectFromAP()
   WiFi.mode(WIFI_AP_STA);
   WiFi.setHostname(HOSTNAME);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(mydata.ssid, mydata.pass);
+  WiFi.begin(mydata.ssid, mydata.wifi_pass);
   log_add('I', "WiFi retry from AP: %s", mydata.ssid);
 }
 
 bool forgetWiFi() {
   mydata.ssid[0] = '\0';
-  mydata.pass[0] = '\0';
+  mydata.pass_v1[0] = '\0';
+  mydata.wifi_pass[0] = '\0';
   fd.updateNow();
+  WiFi.disconnect(false, true);  // стереть сеть и из NVS, иначе restoreWiFiFromNVS вернёт её
   return true;
 }
 void OtaUpdate()
@@ -189,16 +212,147 @@ void calculateTime()
   }
 }
 
-uint8_t brigh_value_indi(uint16_t veml_value, int lux_min[], int lux_max[], uint8_t brigh_values[], uint8_t prev_brigh_value) {
+// ---------- Яркость индикаторов: уровни по освещённости ----------
+
+// Уровни по умолчанию: пороги прежней таблицы lux_ranges, яркость — из brigh_values варианта ламп
+void setBrightDefaults()
+{
+  static const uint16_t lux[num_ranges] = {0, 15, 50, 100, 300, 700};
+  mydata.bright_auto = 1;
+  mydata.bright_manual = 100;      // без датчика — полная яркость, как было раньше
+  mydata.bright_levels = num_ranges;
+  mydata.bright_hyst = 10;
+  memset(mydata.bright_lux, 0, sizeof(mydata.bright_lux));
+  memset(mydata.bright_pct, 0, sizeof(mydata.bright_pct));
   for (byte i = 0; i < num_ranges; i++) {
-    if (veml_value >= lux_min[i] && veml_value <= lux_max[i]) {
-      return prev_brigh_value = brigh_values[i];
+    mydata.bright_lux[i] = lux[i];
+    mydata.bright_pct[i] = (brigh_values[i] * 100 + 127) / 255;
+  }
+}
+
+// Подсветка WS2812 по умолчанию: пороги и яркость прежней таблицы диапазонов (10/30/60/100/150/200 из 255)
+void setLedDefaults()
+{
+  static const uint16_t lux[num_ranges] = {0, 15, 50, 100, 300, 700};
+  static const byte val[num_ranges] = {10, 30, 60, 100, 150, 200};
+  mydata.led_manual = 40;
+  mydata.led_levels = num_ranges;
+  mydata.led_hyst = 10;
+  memset(mydata.led_lux, 0, sizeof(mydata.led_lux));
+  memset(mydata.led_pct, 0, sizeof(mydata.led_pct));
+  for (byte i = 0; i < num_ranges; i++) {
+    mydata.led_lux[i] = lux[i];
+    mydata.led_pct[i] = (val[i] * 100 + 127) / 255;
+  }
+}
+
+// Сортировка уровней по порогу (вызывается при построении страницы и загрузке).
+// В action() не сортируем, чтобы индексы полей на открытой странице не разъезжались.
+// cur — текущий уровень, следует за своим порогом при перестановке.
+bool sortLevels(uint16_t* lux, byte* pct, byte n, byte& cur)
+{
+  bool changed = false;
+  for (byte i = 1; i < n; i++) {
+    for (byte j = i; j > 0 && lux[j] < lux[j - 1]; j--) {
+      uint16_t l = lux[j]; lux[j] = lux[j - 1]; lux[j - 1] = l;
+      byte p = pct[j]; pct[j] = pct[j - 1]; pct[j - 1] = p;
+      if (cur == j) cur = j - 1;
+      else if (cur == j - 1) cur = j;
+      changed = true;
     }
   }
-  return prev_brigh_value;
+  if (lux[0] != 0) { lux[0] = 0; changed = true; }
+  return changed;
+}
+
+bool sortBrightLevels() { return sortLevels(mydata.bright_lux, mydata.bright_pct, mydata.bright_levels, bright_level); }
+bool sortLedLevels() { return sortLevels(mydata.led_lux, mydata.led_pct, mydata.led_levels, led_level); }
+
+// Яркость в % -> 0..255 (инверсию для IV делает nixiePwmValue)
+uint8_t pctToBright(byte pct)
+{
+  if (pct > 100) pct = 100;
+  return (pct * 255 + 50) / 100;
+}
+
+// Выбор уровня по освещённости. Не зависит от порядка уровней в массиве.
+// Гистерезис: остаёмся на текущем уровне cur, пока lux в его полосе, расширенной на hyst %.
+byte selectLevel(int lux, const uint16_t* luxArr, byte n, byte cur, byte hyst)
+{
+  if (lux < 0) lux = 0;
+  byte best = 0;
+  for (byte i = 0; i < n; i++)
+    if ((uint32_t)lux >= luxArr[i] && luxArr[i] >= luxArr[best]) best = i;
+  if (cur >= n || cur == best) return best;
+  uint32_t h = hyst;
+  uint32_t lo = luxArr[cur];
+  uint32_t hi = UINT32_MAX;
+  for (byte i = 0; i < n; i++)
+    if (luxArr[i] > lo && luxArr[i] < hi) hi = luxArr[i];
+  uint32_t l100 = (uint32_t)lux * 100;
+  bool above_lo = l100 >= lo * (100 - h);
+  bool below_hi = (hi == UINT32_MAX) || l100 < hi * (100 + h);
+  return (above_lo && below_hi) ? cur : best;
+}
+
+// Плавный переход: за шаг 1/4 оставшейся разницы (но не меньше 1)
+int fadeTo(int cur, int target)
+{
+  if (cur < 0) return target;
+  if (cur == target) return cur;
+  int d = (target - cur) / 4;
+  if (d == 0) d = (target > cur) ? 1 : -1;
+  return cur + d;
+}
+
+// Вызывается каждые 100 мс из loop2. Освещённость обновляет vemlTask.
+void AutoBrightness()
+{
+  uint32_t now = millis();
+  // подсветка WS2812 («По датчику» — mydata.veml_enable); саму яркость выставляет ws2812Task
+  bool ledSensor = mydata.veml_enable && veml_ok;
+  if (ledSensor) led_level = selectLevel(vemllux, mydata.led_lux, mydata.led_levels, led_level, mydata.led_hyst);
+  if (led_preview && now - led_preview_start > 3000) led_preview = false;
+  byte lp;
+  if (led_preview) lp = led_preview_pct;
+  else if (ledSensor) lp = mydata.led_pct[led_level];
+  else lp = mydata.led_manual;
+  led_target_pct = lp;
+  led_bright = fadeTo(led_bright, pctToBright(lp));
+
+  // индикаторы
+  if (offtime_active) {        // ночное отключение: ШИМ гасит loop1/loop2, после него — заново
+    bright_duty = -1;
+    return;
+  }
+  bool sensor = mydata.bright_auto && veml_ok;
+  if (sensor) bright_level = selectLevel(vemllux, mydata.bright_lux, mydata.bright_levels, bright_level, mydata.bright_hyst);
+  if (bright_preview && now - bright_preview_start > 3000) bright_preview = false;
+  byte pct;
+  if (bright_preview) pct = bright_preview_pct;                          // предпросмотр при настройке
+  else if (sensor) pct = mydata.bright_pct[bright_level];
+  else pct = mydata.bright_manual;
+  bright_target_pct = pct;
+  bright_duty = fadeTo(bright_duty, pctToBright(pct));
+  ledcWrite(PWM_CHANNEL, nixiePwmValue(bright_duty));
+}
+
+void startBrightPreview(byte pct)
+{
+  bright_preview = true;
+  bright_preview_start = millis();
+  bright_preview_pct = pct;
+}
+
+void startLedPreview(byte pct)
+{
+  led_preview = true;
+  led_preview_start = millis();
+  led_preview_pct = pct;
 }
 
 bool vemlInit(bool log_result) {
+  Wire.begin();          // без этого первая проверка шины при загрузке не проходит, датчик находился только через ~60 с
   Wire.setTimeOut(50);
   Wire.beginTransmission(VEML7700_I2CADDR_DEFAULT);
   if (Wire.endTransmission() != 0) {
@@ -283,12 +437,12 @@ void init_timers(){
 
   vemlTimer = timerBegin(3, 80, true);
   timerAttachInterrupt(vemlTimer, &veml_timer_isr, true);
-  timerAlarmWrite(vemlTimer, 10000000, true);
+  timerAlarmWrite(vemlTimer, 1000000, true);   // опрос VEML7700 раз в секунду
   timerAlarmEnable(vemlTimer);
 }
 
-#ifdef IV_13
-uint8_t getCharCode(char symb)
+#if defined(IV_13) || defined(IV_20)
+uint16_t getCharCode(char symb)
 {
   uint8_t code = (uint8_t)symb;
   if (code < 32 || code > 176) return 0;
@@ -297,7 +451,15 @@ uint8_t getCharCode(char symb)
     else code -= 26;
   }
   if (code == 176) code -= 75;
+#ifdef IV_20
+  if (code >= '0' && code <= '9') return iv20DigitMap[code - '0'];
+  if (code == '-') return IV20_SEG_MID;
+  if (code == '%') return IV20_SEG_UPPER_DIAG | IV20_SEG_LOWER_DIAG;
+  if (code == 'C') return IV20_SEG_TOP | IV20_SEG_UL | IV20_SEG_LL | IV20_SEG_BOTTOM;
+  return 0;
+#else
   return pgm_read_byte(_segCharMap + (code - 32));
+#endif
 }
 
 void iv13ApplyDisplaySymbols(char out[], bool allowTransition)
@@ -331,6 +493,8 @@ void iv13CharsFromNixie(const int src[], char out[], bool symbols, bool allowTra
   out[6] = '\0';
   if (mydata.ap_mode) {
     for (byte i = 0; i < 6; i++) out[i] = ' ';
+  } else if (!time_synced && display == 0) {
+    for (byte i = 0; i < 6; i++) out[i] = '-';   // время ещё не получено с NTP
   } else if (symbols) {
     iv13ApplyDisplaySymbols(out, allowTransition);
   }
@@ -340,7 +504,53 @@ void set_dec_buffer()
 {
   if (seg_anim_active) return;
   iv13CharsFromNixie(Nixie, buffer, true, false);
+#ifdef IV_20
+  for (byte i = 0; i < 6; i++) iv20_tube_buffer[i] = getCharCode(buffer[i]);
+#else
   for (byte i = 0; i < 6; i++) dec_buffer[i] = getCharCode(buffer[i]);
+#endif
+}
+
+#ifdef IV_20
+void set_iv20_dec_buffer()
+{
+  memset(dec_buffer, 0, sizeof(dec_buffer));
+  for (byte tube = 0; tube < 6; tube++) {
+    uint16_t pattern = iv20_tube_buffer[tube];
+    for (byte pin = 0; pin <= 10; pin++) {
+      if (pin == 5) continue;
+      if (pattern & (1UL << pin)) {
+        byte bit = tube * 10 + (pin > 5 ? pin - 1 : pin);
+        dec_buffer[bit >> 3] |= (1 << (bit & 7));
+      }
+    }
+  }
+}
+#endif
+
+byte randomPatternBit(uint16_t mask)
+{
+  byte count = 0;
+  for (byte bit = 0; bit < 16; bit++) if (mask & (1UL << bit)) count++;
+  if (count == 0) return 0;
+  byte target = random(count);
+  for (byte bit = 0; bit < 16; bit++) {
+    if (mask & (1UL << bit)) {
+      if (target == 0) return bit;
+      target--;
+    }
+  }
+  return 0;
+}
+
+void setTubeDot(byte tube)
+{
+  if (tube >= 6) return;
+#ifdef IV_20
+  iv20_tube_buffer[tube] |= IV20_SEG_DOT;
+#else
+  dec_buffer[tube] |= 0b00000001;
+#endif
 }
 
 void RunDots()
@@ -368,17 +578,17 @@ void RunDots()
           dmooveright = true;
         }
       }
-      if (dmoove >= 0 && dmoove < 6) dec_buffer[dmoove] |= 0b00000001;
+      setTubeDot(dmoove);
       break;
     case 1:
       if (second & 0x01) {
-        dec_buffer[2] |= 0b00000001;
-        dec_buffer[3] |= 0b00000001;
+        setTubeDot(2);
+        setTubeDot(3);
       }
       break;
     case 2:
-      if (second & 0x01) dec_buffer[2] |= 0b00000001;
-      else dec_buffer[3] |= 0b00000001;
+      if (second & 0x01) setTubeDot(2);
+      else setTubeDot(3);
       break;
   }
 }
@@ -386,11 +596,18 @@ void RunDots()
 
 void UpdateDisplay()
 {
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
   set_dec_buffer();
   RunDots();
+#ifdef IV_20
+  set_iv20_dec_buffer();
+#endif
   hspi->beginTransaction(SPISettings(100000, MSBFIRST, SPI_MODE3));
+#ifdef IV_20
+  for (int8_t i = 7; i >= 0; i--) hspi->transfer(dec_buffer[i]);
+#else
   for (int8_t i = 5; i >= 0; i--) hspi->transfer(dec_buffer[i]);
+#endif
   hspi->endTransaction();
   CS_ON_HSPI;
   CS_OFF_HSPI;

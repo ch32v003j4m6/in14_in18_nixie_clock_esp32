@@ -22,10 +22,15 @@
 #include "lwip/pbuf.h"
 
 #define FORMAT_LITTLEFS_IF_FAILED true
+#include <esp_wifi.h>
+
+#define BRIGHT_MAX_LEVELS 8   // максимум уровней яркости индикаторов
+#define NAROD_MAX 8           // максимум датчиков narodmon с одного прибора
+#define CFG_VER 2             // версия миграции настроек (поле cfg_ver)
 
 struct Data {
   char ssid[40];
-  char pass[20];
+  char pass_v1[20];   // старое поле пароля WiFi (до 19 символов), перенесено в wifi_pass
   char owMapApiKey[60];
   char owCity[40];
   char NTPserver[40];
@@ -84,6 +89,21 @@ struct Data {
   int ws2812_lux_max_extra[2];
   byte ws2812_bright_val_extra[2];
   byte iv13_dots_anim;
+  // --- новые поля добавляются только в конец: FileData (addWithoutWipe) дописывает их к старому файлу ---
+  char wifi_pass[64];                       // пароль WiFi, WPA до 63 символов
+  byte bright_auto;                         // 1 — яркость индикаторов по датчику, 0 — ручная
+  byte bright_manual;                       // ручная яркость, %
+  byte bright_levels;                       // число уровней (2..BRIGHT_MAX_LEVELS)
+  byte bright_hyst;                         // гистерезис переключения уровней, %
+  uint16_t bright_lux[BRIGHT_MAX_LEVELS];   // нижняя граница уровня, лк (у первого всегда 0)
+  byte bright_pct[BRIGHT_MAX_LEVELS];       // яркость уровня, %
+  byte cfg_ver;                             // выполненная миграция настроек (CFG_VER)
+  // яркость подсветки WS2812 — те же уровни, что у индикаторов (cfg_ver 2)
+  byte led_manual;                          // ручная яркость подсветки, %
+  byte led_levels;                          // число уровней (2..BRIGHT_MAX_LEVELS)
+  byte led_hyst;                            // гистерезис, %
+  uint16_t led_lux[BRIGHT_MAX_LEVELS];      // нижняя граница уровня, лк (у первого всегда 0)
+  byte led_pct[BRIGHT_MAX_LEVELS];          // яркость уровня, %
 };
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));
@@ -119,11 +139,11 @@ void log_add(char level, const char* fmt, ...) {
   Serial.printf("[%lu] %c: %s\n", now, level, buf);
 }
 
-#if !defined(IN_14) && !defined(IN_18) && !defined(IV_13)
+#if !defined(IN_14) && !defined(IN_18) && !defined(IV_13) && !defined(IV_20)
 #define IN_14
 #endif
 
-#if (defined(IN_14) && defined(IN_18)) || (defined(IN_14) && defined(IV_13)) || (defined(IN_18) && defined(IV_13))
+#if (defined(IN_14) + defined(IN_18) + defined(IV_13) + defined(IV_20)) > 1
 #error "Select only one display variant"
 #endif
 
@@ -137,6 +157,10 @@ void log_add(char level, const char* fmt, ...) {
 
 #ifdef IV_13
 #define YOUR_HOSTNAME "iv13-clock" // Имя устройства для отображение в списке подключенных устройств роутера
+#endif
+
+#ifdef IV_20
+#define YOUR_HOSTNAME "iv20-clock" // Имя устройства для отображение в списке подключенных устройств роутера
 #endif
 
 #define CS_ON (GPIO.out_w1ts = ((uint32_t)1 << 5))
@@ -159,6 +183,10 @@ void log_add(char level, const char* fmt, ...) {
 
 #ifdef IV_13
 #define LEDS_PIN 27
+#endif
+
+#ifdef IV_20
+#define LEDS_PIN 4
 #endif
 
 #define CHANNEL 1
@@ -193,7 +221,7 @@ volatile uint32_t ws2812_hw_ticks = 0;
 TaskHandle_t ws2812TaskHandle = NULL;
 TaskHandle_t vemlTaskHandle = NULL;
 
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
 timerMinim DotTimer(500);
 #else
 timerMinim DotTimer(91);
@@ -657,8 +685,8 @@ uint8_t brigh_values[num_ranges] = {60, 80, 110, 150, 200, 255};
 #ifdef IN_18
 uint8_t brigh_values[num_ranges] = {15, 40, 80, 150, 200, 255};
 #endif
-#ifdef IV_13
-uint8_t brigh_values[num_ranges] = {230, 205, 160, 100, 50, 0};
+#if defined(IV_13) || defined(IV_20)
+uint8_t brigh_values[num_ranges] = {25, 50, 95, 155, 205, 255};
 #endif
 static const int spiClk = 500000; // 1 MHz
 int second, minute, hour, newsecond, newminute, newhour, dayOfWeek, day, dayOfMonth, month, year, minsCount, hourCount, old_second, old_minute, old_hour, oldminute;
@@ -750,6 +778,42 @@ static const uint8_t _segCharMap[] PROGMEM = {
 };
 #endif
 
+#ifdef IV_20
+#define IV20_PIN_UPPER_DIAG 3  // Пин 1 — верхняя центральная диагональная нить
+#define IV20_PIN_DOT 1         // Пин 2 — десятичный знак, точка
+#define IV20_PIN_MID 2         // Пин 3 — средний горизонтальный сегмент
+#define IV20_PIN_LL_VERT 8     // Пин 4 — нижний левый вертикальный сегмент
+#define IV20_PIN_LOWER_DIAG 10  // Пин 5 — нижняя центральная диагональная нить
+#define IV20_PIN_TOP 6         // Пин 7 — верхний горизонтальный сегмент
+#define IV20_PIN_UR_VERT 4     // Пин 8 — верхний правый вертикальный сегмент
+#define IV20_PIN_UL_VERT 7     // Пин 9 — верхний левый вертикальный сегмент
+#define IV20_PIN_LR_VERT 0     // Пин 10 — нижний правый вертикальный сегмент
+#define IV20_PIN_BOTTOM 9     // Пин 11 — нижний горизонтальный сегмент
+#define IV20_SEG_TOP (1UL << IV20_PIN_TOP)                  // Верхний горизонтальный сегмент
+#define IV20_SEG_UL (1UL << IV20_PIN_UL_VERT)               // Верхний левый вертикальный сегмент
+#define IV20_SEG_UR (1UL << IV20_PIN_UR_VERT)               // Верхний правый вертикальный сегмент
+#define IV20_SEG_MID (1UL << IV20_PIN_MID)                  // Средний горизонтальный сегмент
+#define IV20_SEG_LL (1UL << IV20_PIN_LL_VERT)               // Нижний левый вертикальный сегмент
+#define IV20_SEG_LR (1UL << IV20_PIN_LR_VERT)               // Нижний правый вертикальный сегмент
+#define IV20_SEG_BOTTOM (1UL << IV20_PIN_BOTTOM)            // Нижний горизонтальный сегмент
+#define IV20_SEG_UPPER_DIAG (1UL << IV20_PIN_UPPER_DIAG)    // Верхняя центральная диагональная нить
+#define IV20_SEG_LOWER_DIAG (1UL << IV20_PIN_LOWER_DIAG)    // Нижняя центральная диагональная нить
+#define IV20_SEG_DOT (1UL << IV20_PIN_DOT)                  // Десятичный знак, точка
+static const uint16_t iv20DigitMap[] = {
+  IV20_SEG_TOP | IV20_SEG_UL | IV20_SEG_UR | IV20_SEG_LL | IV20_SEG_LR | IV20_SEG_BOTTOM,
+  IV20_SEG_UR  | IV20_SEG_LR,
+  IV20_SEG_TOP | IV20_SEG_UR | IV20_SEG_MID | IV20_SEG_LL | IV20_SEG_BOTTOM,
+  IV20_SEG_TOP | IV20_SEG_UR | IV20_SEG_MID | IV20_SEG_LR | IV20_SEG_BOTTOM,
+  IV20_SEG_UL | IV20_SEG_UR | IV20_SEG_MID | IV20_SEG_LR,
+  IV20_SEG_TOP | IV20_SEG_UL | IV20_SEG_MID | IV20_SEG_LR | IV20_SEG_BOTTOM,
+  IV20_SEG_TOP | IV20_SEG_UL | IV20_SEG_MID | IV20_SEG_LL | IV20_SEG_LR | IV20_SEG_BOTTOM,
+  IV20_SEG_TOP | IV20_SEG_UR | IV20_SEG_LR,
+  IV20_SEG_TOP | IV20_SEG_UL | IV20_SEG_UR | IV20_SEG_MID | IV20_SEG_LL | IV20_SEG_LR | IV20_SEG_BOTTOM,
+  IV20_SEG_TOP | IV20_SEG_UL | IV20_SEG_UR | IV20_SEG_MID | IV20_SEG_LR | IV20_SEG_BOTTOM,
+  0
+};
+#endif
+
 int32_t bufer[40];
 
 int32_t buferDot[12] = {0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5};
@@ -808,15 +872,26 @@ const int PWM_RESOLUTION = 8; // Мы будем использовать то �
 
 // Максимальное значение рабочего цикла, основанное на разрешении ШИМ (будет 255, если разрешение составляет 8 бит)
 const int MAX_DUTY_CYCLE = (int)(pow(2, PWM_RESOLUTION) - 1);
-#ifdef IV_13
+
+uint8_t nixiePwmValue(uint8_t brightness)
+{
+#if defined(IV_13) || defined(IV_20)
+  return MAX_DUTY_CYCLE - brightness;
+#else
+  return brightness;
+#endif
+}
+#if defined(IV_13) || defined(IV_20)
 const int LED_OUTPUT_PIN = G;
 #else
 const int LED_OUTPUT_PIN = BL;
 #endif
 
 const int BUZZER_CHANNEL = 2;
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
 const int BUZZER_PIN = 17;
+#elif defined(IN_18)
+const int BUZZER_PIN = 4;
 #else
 const int BUZZER_PIN = 27;
 #endif
@@ -826,7 +901,44 @@ static enum {IDLE, ACTIVE, COOLDOWN}
 buzzer_state = IDLE;
 
 uint16_t vemllux;
-uint8_t prev_brigh_value=255;
+
+// Яркость индикаторов: уровни по освещённости с гистерезисом
+byte bright_level = 0;            // текущий уровень (индекс в mydata.bright_*)
+byte bright_target_pct = 100;     // целевая яркость, %
+int bright_duty = -1;             // текущая яркость 0..255 (до инверсии для IV), -1 — ещё не задана
+bool bright_preview = false;      // предпросмотр яркости при настройке в веб-интерфейсе
+uint32_t bright_preview_start = 0;
+byte bright_preview_pct = 0;
+
+// Яркость подсветки WS2812: то же самое для mydata.led_*
+byte led_level = 0;
+byte led_target_pct = 100;
+int led_bright = -1;              // текущая яркость 0..255, -1 — ещё не задана
+bool led_preview = false;
+uint32_t led_preview_start = 0;
+byte led_preview_pct = 0;
+
+// Время: синхронизировано ли с NTP (до первой удачной синхронизации на IV показываются прочерки)
+volatile bool time_synced = false;
+volatile bool ntp_request = false;
+volatile bool narod_request = false; // опросить narodmon сейчас (кнопка, смена ключа/ID) — делает networkTask // запросить внеочередную синхронизацию (обрабатывает networkTask)
+bool ntp_begun = false;
+SemaphoreHandle_t ntpMutex = NULL;
+
+// narodmon.ru: датчики прибора находятся автоматически, вид определяется по коду type / единице
+enum { NK_OTHER, NK_TEMP, NK_HUM, NK_PRESS, NK_SIGNAL };
+struct NarodSensor {
+  uint32_t id;
+  byte type;
+  float value;
+  char name[32];
+  char unit[12];
+};
+NarodSensor narod_sensors[NAROD_MAX];
+byte narod_count = 0;
+char narod_status[64] = "";        // текст ошибки последнего запроса (пусто — OK)
+char narod_dev_name[40] = "";
+SemaphoreHandle_t srcMutex = NULL; // защищает narod_* (пишет networkTask, читают loop1 и веб)
 volatile bool offtime_active = false;
 
 static inline bool time_in_range(byte h, byte m, byte sh, byte sm, byte eh, byte em) {
@@ -855,14 +967,17 @@ byte autoshow_value_map[16];
 String WiFI_List;
 char textbuffer[7] = "";
 char buffer[7] = "";
-#ifdef IV_13
-byte dec_buffer[6];
+#if defined(IV_13) || defined(IV_20)
+byte dec_buffer[8];
 timerMinim DotRandomTimer(60000);
 bool seg_anim_active = false;
-byte seg_current[6];
-byte seg_target[6];
+uint16_t seg_current[6];
+uint16_t seg_target[6];
 bool seg_inited = false;
-uint8_t getCharCode(char symb);
+#ifdef IV_20
+uint16_t iv20_tube_buffer[6];
+#endif
+uint16_t getCharCode(char symb);
 #endif
 byte scan_list_idx;
 

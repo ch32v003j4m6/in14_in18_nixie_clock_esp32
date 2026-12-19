@@ -1,5 +1,7 @@
 #ifdef IV_13
 const char* DEVICE_NAME[] = {"<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IV-13</a>", "<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IV-13 clock</a>"};
+#elif defined(IV_20)
+const char* DEVICE_NAME[] = {"<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IV-20</a>", "<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IV-20 clock</a>"};
 #else
 const char* DEVICE_NAME[] = {"<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IN-14/IN-18</a>", "<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IN-14/IN-18 Nixie clock</a>"};
 #endif
@@ -29,7 +31,19 @@ const char* SETTING_OP_SYNC_BTN[] = {"Обновить", "Update"};
 const char* SETTING_NAROD_NAME[] = {"Narodmon.ru", "Narodmon.ru"};
 const char* SETTING_NAROD_APIKEY[] = {"Api ключ:", "Api Key:"};
 const char* SETTING_NAROD_ID[] = {"ID прибора:", "Device ID:"};
-const char* SETTING_NAROD_SENSORS_LABEL[] = {"Номер датчика", "Sensor number"};
+const char* SETTING_NAROD_SENSORS_LABEL[] = {"Датчики прибора", "Device sensors"};
+const char* NAROD_KIND_NAMES[][5] = {{"датчик", "температура", "влажность", "давление", "сигнал"}, {"sensor", "temperature", "humidity", "pressure", "signal"}};
+const char* NAROD_NOT_SET[] = {"Укажите API ключ и ID прибора", "Enter API key and device ID"};
+const char* NAROD_NONE[] = {"Датчики не найдены", "No sensors found"};
+const char* BRIGHT_TITLE[] = {"Яркость индикаторов", "Display brightness"};
+const char* LED_TITLE[] = {"Яркость подсветки", "Backlight brightness"};
+const char* BRIGHT_NO_SENSOR[] = {"Датчик освещённости не найден", "Light sensor not found"};
+const char* BRIGHT_NOW[] = {"Сейчас: уровень", "Now: level"};
+const char* BRIGHT_AUTO[] = {"По датчику", "By sensor"};
+const char* BRIGHT_MANUAL[] = {"Ручная, %", "Manual, %"};
+const char* BRIGHT_LEVELS_LABEL[] = {"Уровни: от, лк — яркость, %", "Levels: from, lx — brightness, %"};
+const char* BRIGHT_ADD[] = {"+ Уровень", "+ Level"};
+const char* BRIGHT_HYST[] = {"Гистерезис, %", "Hysteresis, %"};
 const char* SETTING_NAROD_SENSORS[] = {",Температура,Влажность,Давление,Радиация", ",Temperature,Humidity,Pressure,Radiation"};
 const char* SETTING_NAROD_SYNC_BTN[] = {"Обновить", "Update"};
 const char* SETTING_RESTART_BTN[] = {"Перезагрузка", "Restart"};

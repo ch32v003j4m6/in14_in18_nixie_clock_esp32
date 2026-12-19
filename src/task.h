@@ -1,5 +1,5 @@
 void getTemp2(byte i);
-void narodmonUpdate();
+void narodmonUpdate(bool force = false);
 void updateCryptoRates();
 
 static byte hue = 0;
@@ -55,15 +55,6 @@ uint16_t buzzerScaledDuration(uint16_t dur) {
 void ws2812_effect() {
   bool ws2812_enable = mydata.ws2812_enable;
   bool ap_mode = mydata.ap_mode;
-  uint8_t ws2812_brightness = mydata.ws2812_brightness;
-  bool veml_enable = mydata.veml_enable;
-  uint8_t ws2812_bright_val[6];
-  memcpy(ws2812_bright_val, mydata.ws2812_bright_val, sizeof(mydata.ws2812_bright_val));
-  memcpy(ws2812_bright_val + 4, mydata.ws2812_bright_val_extra, sizeof(mydata.ws2812_bright_val_extra));
-  uint8_t ws2812_br_ranges = mydata.ws2812_br_ranges;
-  int ws2812_lux_min[6];
-  memcpy(ws2812_lux_min, mydata.ws2812_lux_min, sizeof(mydata.ws2812_lux_min));
-  memcpy(ws2812_lux_min + 4, mydata.ws2812_lux_min_extra, sizeof(mydata.ws2812_lux_min_extra));
   uint8_t ws2812_anim = mydata.ws2812_anim;
   uint8_t anim_by_mode = mydata.anim_by_mode;
   uint8_t anim_time_mode = mydata.anim_time_mode;
@@ -82,18 +73,9 @@ void ws2812_effect() {
     return;
   }
 
-  byte target_bright = ws2812_brightness;
-  if (veml_enable) {
-    byte found = ws2812_bright_val[0];
-    byte num = ws2812_br_ranges;
-    for (int i = 0; i < 6 && i < num; i++) {
-      if ((int)vemllux >= ws2812_lux_min[i]) {
-        found = ws2812_bright_val[i];
-      }
-    }
-    target_bright = found;
-  }
-  ws2812_set_brightness(target_bright);
+  // яркость по уровням освещённости (или ручная) считает AutoBrightness() в loop2, с плавным переходом
+  int lb = led_bright;
+  ws2812_set_brightness(lb < 0 ? pctToBright(mydata.led_manual) : (byte)lb);
 
   byte anim = ws2812_anim;
   if (anim_by_mode) {
@@ -330,10 +312,10 @@ void vemlTask(void* pvParameters) {
   while (1) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     veml_timer_flag = false;
-    if (!mydata.veml_enable || offtime_active) continue;
+    if ((!mydata.veml_enable && !mydata.bright_auto) || offtime_active) continue;   // датчик нужен подсветке или индикаторам
     if (!veml_ok) {
       veml_retry_count++;
-      if (veml_retry_count >= 6) {
+      if (veml_retry_count >= 60) {   // ~60 с при опросе раз в секунду
         veml_retry_count = 0;
         vemlRecover(true);
       }
@@ -362,14 +344,37 @@ void vemlTask(void* pvParameters) {
     veml_bad_count = 0;
     if (lux > 65535) lux = 65535;
     vemllux = (uint16_t)lux;
-    uint8_t bright_value = brigh_value_indi(vemllux, mydata.nixie_lux_min, mydata.nixie_lux_max, mydata.nixie_bright_val, prev_brigh_value);
-    prev_brigh_value = bright_value;
-    ledcWrite(PWM_CHANNEL, bright_value);
+    // яркость индикаторов выставляет AutoBrightness() в loop2 (уровни, гистерезис, плавный переход)
+  }
+}
+
+// NTP: до первой удачной синхронизации — попытка каждые 3 с, дальше по интервалу из настроек.
+// Выполняется здесь, а не в loop1, чтобы ожидание ответа сервера не останавливало индикацию.
+void ntpService() {
+  static uint32_t lastTry = 0;
+  if (WiFi.status() != WL_CONNECTED) return;
+  uint32_t now = millis();
+  if (!time_synced || ntp_request) {
+    if (lastTry != 0 && now - lastTry < 3000UL && !ntp_request) return;
+    lastTry = now;
+    ntp_request = false;
+    if (NTPClientUpdate(true) && mydata.ntp_sync_enable) {
+      NtpSyncTimer.setInterval(mydata.ntp_sync_interval * 60000UL);
+      NtpSyncTimer.start();
+    }
+    return;
+  }
+  if (mydata.ntp_sync_enable && NtpSyncTimer.isReady()) {
+    log_add('I', "NTP sync");
+    NTPClientUpdate(true);
+    NtpSyncTimer.setInterval(mydata.ntp_sync_interval * 60000UL);
+    NtpSyncTimer.start();
   }
 }
 
 void networkTask(void* pvParameters) {
   while (1) {
+    ntpService();
     if (alarm_state != ALARM_PLAYING && buzzer_state != ACTIVE) {
       if (OwmUpdateTimer.isReady() && WiFi.status() == WL_CONNECTED && strlen(mydata.owMapApiKey) > 0 && strlen(mydata.owCity) > 0) {
         log_add('I', "OWM update");
@@ -377,14 +382,16 @@ void networkTask(void* pvParameters) {
       }
 
       if (strlen(mydata.NarodmoonApi) > 0 && strlen(mydata.NarodmoonID) > 0) {
-        narodmonUpdate();
+        bool force = narod_request;
+        narod_request = false;
+        narodmonUpdate(force);
       }
 
       if (CoinUpdateTimer.isReady() && WiFi.status() == WL_CONNECTED) {
         updateCryptoRates();
       }
     }
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay((time_synced ? 1000 : 250) / portTICK_PERIOD_MS);
   }
 }
 
@@ -392,7 +399,12 @@ void loop2 (void* pvParameters) {
   while (1) {
     loop2_heartbeat_ms = millis();
     if (offtime_active) {
-      ledcWrite(PWM_CHANNEL, 0);
+      ledcWrite(PWM_CHANNEL, nixiePwmValue(0));
+    }
+    static uint32_t brightTick = 0;
+    if (millis() - brightTick >= 100) {
+      brightTick = millis();
+      AutoBrightness();
     }
 
   if (alarm_state == ALARM_PLAYING) {

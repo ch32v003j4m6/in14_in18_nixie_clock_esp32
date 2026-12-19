@@ -13,7 +13,7 @@ int getSlotValue(byte slotIdx)
 
   byte source = autoshow_value_map[dropdownIdx];
   int value = 0;
-  if (source >= AUTOSHOW_SRC_NRD_BASE && source < AUTOSHOW_SRC_NRD_BASE + 5) {
+  if (source >= AUTOSHOW_SRC_NRD_BASE && source < AUTOSHOW_SRC_NRD_BASE + NAROD_MAX) {
     value = nrd_values[source - AUTOSHOW_SRC_NRD_BASE];
   } else {
     switch (source) {
@@ -103,7 +103,7 @@ void prepareDisplayTarget(byte targetDisplay)
 
     offtime_active = mydata.offtime_enable && time_in_range(hour, minute, mydata.offtime_start_h, mydata.offtime_start_m, mydata.offtime_end_h, mydata.offtime_end_m);
     if (offtime_active) {
-      ledcWrite(PWM_CHANNEL, 0);
+      ledcWrite(PWM_CHANNEL, nixiePwmValue(0));
     }
 
   if (mydata.reboot_enable && hour == mydata.reboot_hour && minute == mydata.reboot_minute && second == 0) {
@@ -192,13 +192,13 @@ void prepareDisplayTarget(byte targetDisplay)
       }
     }
     else if (source == AUTOSHOW_SRC_OWM_HUM) lamp_percent_hv32 = true;
-    else if (source >= AUTOSHOW_SRC_NRD_BASE && source < AUTOSHOW_SRC_NRD_BASE + mydata.nrd_sens_count) {
-      String s = SensorsDisplay[source - AUTOSHOW_SRC_NRD_BASE];
-      if (s.endsWith("*")) {
+    else if (source >= AUTOSHOW_SRC_NRD_BASE && source < AUTOSHOW_SRC_NRD_BASE + NAROD_MAX) {
+      byte kind = nrd_kind[source - AUTOSHOW_SRC_NRD_BASE];   // вид датчика определён при опросе narodmon
+      if (kind == NK_TEMP) {
         lamp_celsius_hv31 = true;
         if (sensorDisplayValue >= 0) lamp_plus_hv32 = true;
         else lamp_dot_hv31 = true;
-      } else if (s.endsWith("%")) lamp_percent_hv32 = true;
+      } else if (kind == NK_HUM) lamp_percent_hv32 = true;
     }
   }
   UpdateDisplay();
@@ -268,21 +268,7 @@ void prepareDisplayTarget(byte targetDisplay)
 
   WiFiAutoReconnectFromAP();
 
-  if (mydata.ntp_sync_enable && NtpSyncTimer.isReady() && WiFi.status() == WL_CONNECTED) {
-    log_add('I', "NTP sync");
-    NTPClientUpdate();
-    NtpSyncTimer.setInterval(mydata.ntp_sync_interval * 60000UL);
-    NtpSyncTimer.start();
-  }
-
-  static unsigned long lastNtpRetry = 0;
-  if (WiFi.status() == WL_CONNECTED && (year < 20 || year > 50) && millis() - lastNtpRetry > 30000) {
-    lastNtpRetry = millis();
-    log_add('W', "Bad time year=%d, forcing NTP sync", year);
-    NTPClientUpdate();
-    NtpSyncTimer.setInterval(mydata.ntp_sync_interval * 60000UL);
-    NtpSyncTimer.start();
-  }
+  // синхронизация NTP (первая и периодическая) — в networkTask, см. ntpService()
 
     vTaskDelay(1);
   }

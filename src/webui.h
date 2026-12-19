@@ -14,6 +14,90 @@ byte buzzerIdxToInterval(byte idx) {
   return 5;
 }
 
+// Строки уровней яркости «порог, лк — яркость, % — удалить» и кнопка добавления.
+// Имена полей: <pLux>N, <pPct>N, <pRm>N, addId. У первого уровня порог всегда 0 (поле неактивно).
+void levelRows(const char* pLux, const char* pPct, const char* pRm, const char* addId, const uint16_t* lux, const byte* pct, byte n)
+{
+  for (byte i = 0; i < n; i++) {
+    char nm[12];
+    snprintf(nm, sizeof(nm), "%d:", i + 1);
+    M_BOX(GP_LEFT,
+      GP.LABEL(nm);
+      snprintf(nm, sizeof(nm), "%s%d", pLux, i);
+      GP.NUMBER(nm, "", lux[i], "70px", i == 0);
+      snprintf(nm, sizeof(nm), "%s%d", pPct, i);
+      GP.SLIDER(nm, pct[i], 0, 100, 1, 0, GP_BLUE);
+      if (i > 0 && n > 2) {
+        snprintf(nm, sizeof(nm), "%s%d", pRm, i);
+        GP.BUTTON_MINI(nm, "X", "", GP_RED, "20px", 0, 1);
+      }
+    );
+  }
+  if (n < BRIGHT_MAX_LEVELS) {
+    GP.BUTTON_MINI(addId, BRIGHT_ADD[mydata.lng], "", GP_BLUE, "90px", 0, 1);
+    GP.BREAK();
+  }
+}
+
+// Обработка полей levelRows. Возвращает яркость (%) изменённого уровня для предпросмотра или -1.
+int levelActions(const char* pLux, const char* pPct, const char* pRm, const char* addId, uint16_t* lux, byte* pct, byte& n, byte& cur)
+{
+  int preview = -1;
+  for (byte i = 0; i < n; i++) {
+    char nm[12];
+    snprintf(nm, sizeof(nm), "%s%d", pLux, i);
+    if (i > 0 && ui.click(nm)) lux[i] = constrain(ui.getInt(nm), 0, 65535);
+    snprintf(nm, sizeof(nm), "%s%d", pPct, i);
+    if (ui.click(nm)) {
+      pct[i] = constrain(ui.getInt(nm), 0, 100);
+      preview = pct[i];
+    }
+    snprintf(nm, sizeof(nm), "%s%d", pRm, i);
+    if (i > 0 && n > 2 && ui.click(nm)) {
+      for (byte j = i; j < n - 1; j++) {
+        lux[j] = lux[j + 1];
+        pct[j] = pct[j + 1];
+      }
+      n--;
+      if (cur >= n) cur = n - 1;
+      break;
+    }
+  }
+  if (ui.click(addId) && n < BRIGHT_MAX_LEVELS) {
+    uint32_t last = lux[n - 1];
+    lux[n] = (uint16_t)min<uint32_t>(last ? last * 2 : 10, 65535);
+    pct[n] = pct[n - 1];
+    n++;
+  }
+  return preview;
+}
+
+// Таблица датчиков narodmon: слева имя (переносится) и вид датчика мелко под ним,
+// справа значение без переноса. live — значения обновляются на странице (label id=nrdN).
+// Вызывать под srcMutex.
+void narodTable(bool live) {
+  if (!narod_count) return;
+  GP.SEND(F("<table style='width:100%;border-collapse:collapse;table-layout:fixed'>"));
+  for (byte i = 0; i < narod_count; i++) {
+    const NarodSensor& s = narod_sensors[i];
+    String row = F("<tr><td style='text-align:left;padding:3px 0;overflow-wrap:anywhere'>");
+    row += s.name;
+    row += F("<br><small style='opacity:.6'>");
+    row += NAROD_KIND_NAMES[mydata.lng][narodKind(s.type, s.unit)];
+    row += F("</small></td><td style='width:38%;text-align:right;white-space:nowrap;vertical-align:middle;color:#3b3ebd'>");
+    if (live) {
+      row += F("<label id='nrd");
+      row += i;
+      row += F("' style='color:#3b3ebd'>");
+    }
+    row += narodWebValue(s);
+    if (live) row += F("</label>");
+    row += F("</td></tr>");
+    GP.SEND(row);
+  }
+  GP.SEND(F("</table>"));
+}
+
 void build() {
   GP.BUILD_BEGIN(500);
   GP.THEME(GP_DARK);
@@ -22,7 +106,7 @@ GP.THEME(GP_DARK);
   GP.TITLE(DEVICE_NAME[mydata.lng]);
   GP.PAGE_TITLE(PAGE_TITLE[mydata.lng]);
   GP.HR();
-  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,sens0,sens1,sens2,sens3,nrd0,nrd1,nrd2,nrd3,nrd4");
+  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct");
   if (ui.uri("/logout")) {
     webAuthOk = false;
   }
@@ -63,7 +147,7 @@ GP.BLOCK_END();
     M_BOX(GP_LEFT, GP.BUTTON_MINI("scan_btn", SETTING_NETWORK_SCAN_BTN[mydata.lng], "", GP_BLUE, "", 0, 1); M_BOX(GP_RIGHT, GP.SELECT("WiFi_List_Select", WiFI_List, scan_list_idx, 0, 0, 1);););
     GP.HR();
     M_BOX(GP_LEFT, GP.LABEL(SETTING_NETWORK_WIFI_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("lg", "Login", mydata.ssid, "100%");););
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_NETWORK_WIFI_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("ps", "Password", mydata.pass, "100%");));
+    M_BOX(GP_LEFT, GP.LABEL(SETTING_NETWORK_WIFI_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("ps", "Password", mydata.wifi_pass, "100%", sizeof(mydata.wifi_pass) - 1);));
     GP.BREAK();
     M_BOX(GP_CENTER, GP.BUTTON_MINI("wifi_btn", SETTING_WIFI_CONNECT_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
   GP.BREAK();
@@ -100,23 +184,16 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
     GP.BREAK();
     M_BOX(GP_CENTER, GP.LABEL(SETTING_NAROD_SENSORS_LABEL[mydata.lng]););
     GP.HR();
-    for (byte i = 0; i < mydata.nrd_sens_count; i++) {
-      char buf[32];
-      snprintf(buf, sizeof(buf), "sens%d_narod", i);
-      char lbl[8];
-      snprintf(lbl, sizeof(lbl), "%d:", i + 1);
-      char rm[16];
-      snprintf(rm, sizeof(rm), "rm_sens%d", i);
-      M_BOX(GP_LEFT,
-        GP.LABEL(lbl);
-        GP.SELECT(buf, NarodmonSensorNames.length() > 0 ? NarodmonSensorNames : F("Sync first"), mydata.nrd_sens[i], 0, 0, 1);
-        GP.BUTTON_MINI(rm, "X", "", GP_RED, "20px", 0, 1);
-      );
-      GP.BREAK();
-    }
-    if (mydata.nrd_sens_count < 5) {
-      GP.BUTTON_MINI("add_sens", ADD_SLOT_BTN[mydata.lng], "", GP_BLUE, "80px", 0, 1);
-      GP.BREAK();
+    if (!mydata.NarodmoonApi[0] || !mydata.NarodmoonID[0]) {
+      M_BOX(GP_CENTER, GP.LABEL(NAROD_NOT_SET[mydata.lng]););
+    } else {
+      // датчики найдены автоматически (narodmonUpdate), вид определён по коду type / единице
+      xSemaphoreTake(srcMutex, portMAX_DELAY);
+      if (narod_dev_name[0]) { M_BOX(GP_CENTER, GP.LABEL(narod_dev_name);); }
+      if (narod_status[0]) { M_BOX(GP_CENTER, GP.LABEL(narod_status, "", GP_RED);); }
+      else if (!narod_count) { M_BOX(GP_CENTER, GP.LABEL(NAROD_NONE[mydata.lng]);); }
+      narodTable(false);
+      xSemaphoreGive(srcMutex);
     }
     M_BOX(GP_CENTER, GP.BUTTON_MINI("narod_btn", SETTING_NAROD_SYNC_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
     GP.BLOCK_END();
@@ -189,11 +266,10 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
       GP.BLOCK_THIN_BEGIN();
       M_BOX(GP_CENTER, GP.LABEL(F("Narodmon.ru")););
       GP.HR();
-      for (byte i = 0; i < mydata.nrd_sens_count; i++) {
-        char lblId[16];
-        snprintf(lblId, sizeof(lblId), "nrd%d", i);
-        M_BOX(GP_LEFT, GP.LABEL(nrd_names[i] + ":"); GP.LABEL(" ", lblId); GP.BREAK(););
-      }
+      xSemaphoreTake(srcMutex, portMAX_DELAY);
+      if (narod_status[0]) { M_BOX(GP_CENTER, GP.LABEL(narod_status, "", GP_RED);); }
+      narodTable(true);
+      xSemaphoreGive(srcMutex);
       GP.BLOCK_END();
     }
 
@@ -270,7 +346,7 @@ M_BOX(GP_LEFT, GP.LABEL(SETTING_ANIM_SEC_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.S
 
 GP.BREAK();
 M_BOX(GP_LEFT, GP.LABEL(DISPLAY_MODE_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("animdots", DISPLAY_MODE_ANIM_ARRAY[mydata.lng], mydata.animdots, 0, 0, 1);););
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
 GP.BREAK();
 M_BOX(GP_LEFT, GP.LABEL(DISPLAY_DOTS_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("iv13_dots_anim", DISPLAY_DOTS_ANIM_ARRAY[mydata.lng], mydata.iv13_dots_anim, 0, 0, 1);););
 GP.BREAK();
@@ -293,7 +369,6 @@ M_BOX(GP_LEFT, GP.LABEL(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, GP.
   M_BOX(GP_LEFT, GP.LABEL(WS2812_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("ws2812_enable", mydata.ws2812_enable, GP_BLUE);););
   M_BOX(GP_LEFT, GP.LABEL(WS2812_ANIM[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("ws2812_anim", WS2812_ANIM_ARRAY[mydata.lng], mydata.ws2812_anim, 0, 0, 1);););
   M_BOX(GP_LEFT, GP.LABEL(WS2812_RANDOM_SEC[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("ws2812_random_sec", mydata.ws2812_random_sec, 1, 255, 1, 0, GP_BLUE, "60px", 0);););
-  M_BOX(GP_LEFT, GP.LABEL(WS2812_BRIGHT[mydata.lng]); M_BOX(GP_RIGHT, GP.SLIDER("ws2812_bright", mydata.ws2812_brightness, 0, 255, 1, 0, GP_BLUE);););
   GP.HR();
   M_BOX(GP_LEFT, GP.LABEL(SETTING_ANIM_BY_MODE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("anim_by_mode", mydata.anim_by_mode, GP_BLUE);););
   M_BOX(GP_LEFT, GP.LABEL(SETTING_ANIM_TIME_MODE[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("anim_time_mode", WS2812_ANIM_ARRAY[mydata.lng], mydata.anim_time_mode, 0, 0, 1);););
@@ -307,30 +382,35 @@ M_BOX(GP_LEFT, GP.LABEL(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, GP.
     M_BOX(GP_LEFT, GP.LABEL("LUX:"); GP.LABEL(" ", "lux"); GP.BREAK(););
     GP.BLOCK_END();
 
-      GP.BLOCK_THIN_BEGIN();
-  M_BOX(GP_CENTER, GP.LABEL(VEML_LABEL[mydata.lng]););
-  GP.HR();
-  M_BOX(GP_LEFT, GP.LABEL(VEML_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("veml_enable", mydata.veml_enable, GP_BLUE);););
-  M_BOX(GP_CENTER, GP.LABEL(VEML_DESC[mydata.lng]););
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("veml_lm0", mydata.ws2812_lux_min[0], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_lx0", mydata.ws2812_lux_max[0], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_bv0", mydata.ws2812_bright_val[0], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("veml_lm1", mydata.ws2812_lux_min[1], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_lx1", mydata.ws2812_lux_max[1], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_bv1", mydata.ws2812_bright_val[1], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("veml_lm2", mydata.ws2812_lux_min[2], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_lx2", mydata.ws2812_lux_max[2], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_bv2", mydata.ws2812_bright_val[2], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("veml_lm3", mydata.ws2812_lux_min[3], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_lx3", mydata.ws2812_lux_max[3], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_bv3", mydata.ws2812_bright_val[3], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("veml_lm4", mydata.ws2812_lux_min_extra[0], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_lx4", mydata.ws2812_lux_max_extra[0], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_bv4", mydata.ws2812_bright_val_extra[0], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("veml_lm5", mydata.ws2812_lux_min_extra[1], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_lx5", mydata.ws2812_lux_max_extra[1], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("veml_bv5", mydata.ws2812_bright_val_extra[1], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-  GP.BLOCK_END();
+      // Яркость подсветки WS2812: уровни по освещённости VEML7700, как у индикаторов
+  if (sortLedLevels()) fd.updateNow();
   GP.BLOCK_THIN_BEGIN();
-  M_BOX(GP_CENTER, GP.LABEL(VEML_NIXIE[mydata.lng]););
+  M_BOX(GP_CENTER, GP.LABEL(LED_TITLE[mydata.lng]););
   GP.HR();
-  M_BOX(GP_CENTER, GP.LABEL(VEML_NIXIE_DESC[mydata.lng]););
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("vnlm0", mydata.nixie_lux_min[0], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnlx0", mydata.nixie_lux_max[0], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnbv0", mydata.nixie_bright_val[0], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-  *_GPP += F("<style>.spinner{display:inline-flex!important;margin:0!important;padding:0!important;border:none!important;background:none!important;align-items:center!important}.spinner input[type=number]{margin:0!important;padding:0!important;font-size:12px!important;width:45px!important;border:1px solid #aaa!important;border-radius:3px!important;text-align:center!important;vertical-align:middle!important}.spinner button{display:inline-flex!important;align-items:center!important;justify-content:center!important;font-size:14px!important;width:24px!important;height:26px!important;padding:2px!important;margin:0!important;border:1px solid #aaa!important;border-radius:3px!important;background:#f0f0f0!important;cursor:pointer!important;box-sizing:border-box!important;text-align:center!important}</style>");
-
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("vnlm1", mydata.nixie_lux_min[1], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnlx1", mydata.nixie_lux_max[1], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnbv1", mydata.nixie_bright_val[1], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("vnlm2", mydata.nixie_lux_min[2], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnlx2", mydata.nixie_lux_max[2], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnbv2", mydata.nixie_bright_val[2], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("vnlm3", mydata.nixie_lux_min[3], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnlx3", mydata.nixie_lux_max[3], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnbv3", mydata.nixie_bright_val[3], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("vnlm4", mydata.nixie_lux_min[4], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnlx4", mydata.nixie_lux_max[4], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnbv4", mydata.nixie_bright_val[4], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
-    *_GPP += F("<div style='white-space:nowrap'>"); GP.SPINNER("vnlm5", mydata.nixie_lux_min[5], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnlx5", mydata.nixie_lux_max[5], 0, 15000, 1, 0, GP_BLUE, "45px", 0); GP.SPINNER("vnbv5", mydata.nixie_bright_val[5], 0, 255, 1, 0, GP_BLUE, "45px", 0); *_GPP += F("</div>");
+  if (!veml_ok) { M_BOX(GP_LEFT, GP.LABEL(BRIGHT_NO_SENSOR[mydata.lng]);); }
+  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_NOW[mydata.lng]); GP.LABEL(" ", "llvl"); GP.LABEL("—"); GP.LABEL(" ", "lpct"); GP.LABEL("%"););
+  GP.HR();
+  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_AUTO[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("veml_enable", mydata.veml_enable, GP_BLUE);););
+  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_MANUAL[mydata.lng]); M_BOX(GP_RIGHT, GP.SLIDER("led_man", mydata.led_manual, 0, 100, 1, 0, GP_BLUE);););
+  GP.HR();
+  M_BOX(GP_CENTER, GP.LABEL(BRIGHT_LEVELS_LABEL[mydata.lng]););
+  levelRows("ll", "lp", "lrm", "l_add", mydata.led_lux, mydata.led_pct, mydata.led_levels);
+  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_HYST[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("l_hyst", mydata.led_hyst, 0, 50, 1, 0, GP_BLUE, "50px", 0);););
+  GP.BLOCK_END();
+  // Яркость индикаторов: уровни по освещённости VEML7700 (перенесено из прошивки NixieClock_IV13)
+  if (sortBrightLevels()) fd.updateNow();  // порядок уровней по порогу перед выводом
+  GP.BLOCK_THIN_BEGIN();
+  M_BOX(GP_CENTER, GP.LABEL(BRIGHT_TITLE[mydata.lng]););
+  GP.HR();
+  if (!veml_ok) { M_BOX(GP_LEFT, GP.LABEL(BRIGHT_NO_SENSOR[mydata.lng]);); }
+  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_NOW[mydata.lng]); GP.LABEL(" ", "blvl"); GP.LABEL("—"); GP.LABEL(" ", "bpct"); GP.LABEL("%"););
+  GP.HR();
+  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_AUTO[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("br_auto", mydata.bright_auto, GP_BLUE);););
+  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_MANUAL[mydata.lng]); M_BOX(GP_RIGHT, GP.SLIDER("br_man", mydata.bright_manual, 0, 100, 1, 0, GP_BLUE);););
+  GP.HR();
+  M_BOX(GP_CENTER, GP.LABEL(BRIGHT_LEVELS_LABEL[mydata.lng]););
+  levelRows("bl", "bp", "brm", "br_add", mydata.bright_lux, mydata.bright_pct, mydata.bright_levels);
+  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_HYST[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("br_hyst", mydata.bright_hyst, 0, 50, 1, 0, GP_BLUE, "50px", 0);););
   GP.BLOCK_END();
 
 
@@ -373,12 +453,7 @@ void action(GyverPortal& ui) {
   
   if (ui.click()) {
     if (ui.click("rst")) ESP.restart();
-    if (ui.click("sntp_btn")) {
-      timeClient.setPoolServerName(mydata.NTPserver);
-      timeClient.setTimeOffset(3600 * mydata.GMT);
-      timeClient.update();
-
-    }
+    if (ui.click("sntp_btn")) ntp_request = true;   // синхронизирует networkTask
     if (ui.click("op_btn")) {
       if (strlen(mydata.owMapApiKey) > 0 && strlen(mydata.owCity) > 0) getTemp2(0);
     }
@@ -391,13 +466,11 @@ void action(GyverPortal& ui) {
       }
       WiFi.scanDelete();
     }
-    if (ui.click("narod_btn")) {
-      if (strlen(mydata.NarodmoonApi) > 0 && strlen(mydata.NarodmoonID) > 0) getTemp2(1);
-    }
+    if (ui.click("narod_btn")) narod_request = true;  // опрос в networkTask, страница не ждёт ответа
     if (ui.click("wifi_btn")) {
       WiFi.softAPdisconnect();
       WiFi.mode(WIFI_STA);
-      WiFi.begin(mydata.ssid, mydata.pass);
+      WiFi.begin(mydata.ssid, mydata.wifi_pass);
       mydata.ap_mode = false;
       unsigned long start = millis();
       while (WiFi.status() != WL_CONNECTED && millis() - start < 10000) delay(100);
@@ -408,38 +481,25 @@ void action(GyverPortal& ui) {
       ESP.restart();
     }
 
-    if (ui.clickStr("ntp", mydata.NTPserver));
-    if (ui.clickStr("lg", mydata.ssid));
-    if (ui.clickStr("ps", mydata.pass));
-    if (ui.clickStr("ap", mydata.owMapApiKey));
-    if (ui.clickStr("ct", mydata.owCity));
-    if (ui.clickStr("api_narod", mydata.NarodmoonApi));
-    if (ui.clickStr("id_narod", mydata.NarodmoonID));
-    for (byte i = 0; i < mydata.nrd_sens_count; i++) {
-      char buf[32];
-      snprintf(buf, sizeof(buf), "sens%d_narod", i);
-      if (ui.click(buf)) mydata.nrd_sens[i] = ui.getInt(buf);
-      snprintf(buf, sizeof(buf), "rm_sens%d", i);
-      if (ui.click(buf)) {
-        for (byte j = i; j < mydata.nrd_sens_count - 1; j++)
-          mydata.nrd_sens[j] = mydata.nrd_sens[j + 1];
-        mydata.nrd_sens[mydata.nrd_sens_count - 1] = 0;
-        mydata.nrd_sens_count--;
-      }
-    }
-    if (ui.click("add_sens") && mydata.nrd_sens_count < 5) {
-      mydata.nrd_sens[mydata.nrd_sens_count] = 0;
-      mydata.nrd_sens_count++;
-    }
+    // длина буфера обязательна: без неё clickStr копирует строку из формы без ограничения (переполнение)
+    if (ui.clickStr("ntp", mydata.NTPserver, sizeof(mydata.NTPserver) - 1)) ntp_request = true;
+    if (ui.clickStr("lg", mydata.ssid, sizeof(mydata.ssid) - 1));
+    if (ui.clickStr("ps", mydata.wifi_pass, sizeof(mydata.wifi_pass) - 1));
+    if (ui.clickStr("ap", mydata.owMapApiKey, sizeof(mydata.owMapApiKey) - 1));
+    if (ui.clickStr("ct", mydata.owCity, sizeof(mydata.owCity) - 1));
+    if (ui.clickStr("api_narod", mydata.NarodmoonApi, sizeof(mydata.NarodmoonApi) - 1)) narod_request = true;
+    if (ui.clickStr("id_narod", mydata.NarodmoonID, sizeof(mydata.NarodmoonID) - 1)) narod_request = true;
     if (ui.click("WiFi_List_Select")) {
       ui.copyInt("WiFi_List_Select", scan_list_idx);
-      strcpy(mydata.ssid, GPlistIdx(WiFI_List, scan_list_idx).c_str());
+      strlcpy(mydata.ssid, GPlistIdx(WiFI_List, scan_list_idx).c_str(), sizeof(mydata.ssid));
     }
   if (ui.click("timeZone")) {
     int8_t new_gmt = ui.getInt("timeZone") - 12;
     hour += new_gmt - mydata.GMT;
     mydata.GMT = new_gmt;
+    if (ntpMutex) xSemaphoreTake(ntpMutex, portMAX_DELAY);
     timeClient.setTimeOffset(3600 * mydata.GMT);
+    if (ntpMutex) xSemaphoreGive(ntpMutex);
   }
     if (ui.click("lng")) {
       mydata.lng = ui.getInt("lng");
@@ -448,55 +508,39 @@ void action(GyverPortal& ui) {
     if (ui.clickInt("auto_show_switch", mydata.autoshow_switch));
     if (ui.clickInt("ws2812_enable", mydata.ws2812_enable));
     if (ui.clickInt("ws2812_anim", mydata.ws2812_anim));
-    if (ui.clickInt("ws2812_bright", mydata.ws2812_brightness));
     if (ui.clickInt("ws2812_random_sec", mydata.ws2812_random_sec));
     if (ui.clickInt("veml_enable", mydata.veml_enable));
-    if (ui.clickInt("veml_lm0", mydata.ws2812_lux_min[0]));
-    if (ui.clickInt("veml_lx0", mydata.ws2812_lux_max[0]));
-    if (ui.clickInt("veml_bv0", mydata.ws2812_bright_val[0]));
-    if (ui.clickInt("veml_lm1", mydata.ws2812_lux_min[1]));
-    if (ui.clickInt("veml_lx1", mydata.ws2812_lux_max[1]));
-    if (ui.clickInt("veml_bv1", mydata.ws2812_bright_val[1]));
-    if (ui.clickInt("veml_lm2", mydata.ws2812_lux_min[2]));
-    if (ui.clickInt("veml_lx2", mydata.ws2812_lux_max[2]));
-    if (ui.clickInt("veml_bv2", mydata.ws2812_bright_val[2]));
-    if (ui.clickInt("veml_lm3", mydata.ws2812_lux_min[3]));
-    if (ui.clickInt("veml_lx3", mydata.ws2812_lux_max[3]));
-    if (ui.clickInt("veml_bv3", mydata.ws2812_bright_val[3]));
-    if (ui.clickInt("veml_lm4", mydata.ws2812_lux_min_extra[0]));
-    if (ui.clickInt("veml_lx4", mydata.ws2812_lux_max_extra[0]));
-    if (ui.clickInt("veml_bv4", mydata.ws2812_bright_val_extra[0]));
-    if (ui.clickInt("veml_lm5", mydata.ws2812_lux_min_extra[1]));
-    if (ui.clickInt("veml_lx5", mydata.ws2812_lux_max_extra[1]));
-    if (ui.clickInt("veml_bv5", mydata.ws2812_bright_val_extra[1]));
+    //******** Яркость подсветки WS2812 ********
+    if (ui.click("led_man")) {
+      mydata.led_manual = constrain(ui.getInt("led_man"), 0, 100);
+      if (mydata.veml_enable && veml_ok) startLedPreview(mydata.led_manual);
+    }
+    if (ui.click("l_hyst")) mydata.led_hyst = constrain(ui.getInt("l_hyst"), 0, 50);
+    {
+      int p = levelActions("ll", "lp", "lrm", "l_add", mydata.led_lux, mydata.led_pct, mydata.led_levels, led_level);
+      if (p >= 0) startLedPreview(p);   // 3 с показать выбранную яркость
+    }
   if (ui.clickInt("ntp_sync_enable", mydata.ntp_sync_enable));
   if (ui.clickInt("ntp_sync_interval", mydata.ntp_sync_interval));
 
-  if (ui.clickInt("vnlm0", mydata.nixie_lux_min[0]));
-  if (ui.clickInt("vnlx0", mydata.nixie_lux_max[0]));
-  if (ui.clickInt("vnbv0", mydata.nixie_bright_val[0]));
-  if (ui.clickInt("vnlm1", mydata.nixie_lux_min[1]));
-  if (ui.clickInt("vnlx1", mydata.nixie_lux_max[1]));
-  if (ui.clickInt("vnbv1", mydata.nixie_bright_val[1]));
-  if (ui.clickInt("vnlm2", mydata.nixie_lux_min[2]));
-  if (ui.clickInt("vnlx2", mydata.nixie_lux_max[2]));
-  if (ui.clickInt("vnbv2", mydata.nixie_bright_val[2]));
-  if (ui.clickInt("vnlm3", mydata.nixie_lux_min[3]));
-  if (ui.clickInt("vnlx3", mydata.nixie_lux_max[3]));
-  if (ui.clickInt("vnbv3", mydata.nixie_bright_val[3]));
-  if (ui.clickInt("vnlm4", mydata.nixie_lux_min[4]));
-  if (ui.clickInt("vnlx4", mydata.nixie_lux_max[4]));
-  if (ui.clickInt("vnbv4", mydata.nixie_bright_val[4]));
-  if (ui.clickInt("vnlm5", mydata.nixie_lux_min[5]));
-  if (ui.clickInt("vnlx5", mydata.nixie_lux_max[5]));
-  if (ui.clickInt("vnbv5", mydata.nixie_bright_val[5]));
+  //******** Яркость индикаторов ********
+  if (ui.clickInt("br_auto", mydata.bright_auto));
+  if (ui.click("br_man")) {
+    mydata.bright_manual = constrain(ui.getInt("br_man"), 0, 100);
+    if (mydata.bright_auto && veml_ok) startBrightPreview(mydata.bright_manual);
+  }
+  if (ui.click("br_hyst")) mydata.bright_hyst = constrain(ui.getInt("br_hyst"), 0, 50);
+  {
+    int p = levelActions("bl", "bp", "brm", "br_add", mydata.bright_lux, mydata.bright_pct, mydata.bright_levels, bright_level);
+    if (p >= 0) startBrightPreview(p);   // 3 с показать выбранную яркость
+  }
     if (ui.clickInt("anim_change", mydata.anim_change));
   if (ui.clickInt("anim_by_mode", mydata.anim_by_mode));
   if (ui.clickInt("anim_time_mode", mydata.anim_time_mode));
   if (ui.clickInt("anim_data_mode", mydata.anim_data_mode));
   if (ui.clickInt("anim_change_sec", mydata.anim_change_sec));
   if (ui.clickInt("animdots", mydata.animdots));
-#ifdef IV_13
+#if defined(IV_13) || defined(IV_20)
   if (ui.clickInt("iv13_dots_anim", mydata.iv13_dots_anim));
   if (ui.clickInt("dots_switch", mydata.dots_switch));
 #endif
@@ -554,14 +598,19 @@ void action(GyverPortal& ui) {
     if (ui.update("optemp")) ui.answer(optemperature);
     if (ui.update("ophum")) ui.answer(ophumidity);
     if (ui.update("oppres")) ui.answer(oppressure);
-    if (ui.update("sens0")) ui.answer(SensorsDisplay[0]);
-    if (ui.update("sens1")) ui.answer(SensorsDisplay[1]);
-    if (ui.update("sens2")) ui.answer(SensorsDisplay[2]);
-    if (ui.update("sens3")) ui.answer(SensorsDisplay[3]);
-    if (ui.update("nrd0")) ui.answer(nrd_values[0]);
-    if (ui.update("nrd1")) ui.answer(nrd_values[1]);
-    if (ui.update("nrd2")) ui.answer(nrd_values[2]);
-    if (ui.update("nrd3")) ui.answer(nrd_values[3]);
-    if (ui.update("nrd4")) ui.answer(nrd_values[4]);
+    for (byte i = 0; i < NAROD_MAX; i++) {
+      char id[8];
+      snprintf(id, sizeof(id), "nrd%d", i);
+      if (ui.update(id)) {
+        xSemaphoreTake(srcMutex, portMAX_DELAY);
+        String v = i < narod_count ? narodWebValue(narod_sensors[i]) : String("");
+        xSemaphoreGive(srcMutex);
+        ui.answer(v);
+      }
+    }
+    if (ui.update("blvl")) ui.answer(bright_level + 1);
+    if (ui.update("bpct")) ui.answer(bright_target_pct);
+    if (ui.update("llvl")) ui.answer(led_level + 1);
+    if (ui.update("lpct")) ui.answer(led_target_pct);
   }
 }
