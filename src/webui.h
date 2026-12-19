@@ -236,7 +236,7 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
     M_BOX(GP_CENTER, GP.LABEL("README.md"););
     GP.HR();
     if (WiFi.status() == WL_CONNECTED && (readmeCache.length() == 0 || millis() - readmeFetchTime > 300000)) {
-      readmeCache = httpGETRequest("https://raw.githubusercontent.com/lvs-vladimir/in14_in18_nixie_clock_esp32/main/README.md");
+      readmeCache = httpGETRequest("https://raw.githubusercontent.com/ch32v003j4m6/in14_in18_nixie_clock_esp32/main/README.md");
       if (readmeCache.length() == 0) readmeCache = "Failed to fetch README from GitHub";
       else readmeFetchTime = millis();
     }

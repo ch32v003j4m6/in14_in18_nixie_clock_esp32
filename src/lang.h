@@ -1,9 +1,9 @@
 #ifdef IV_13
-const char* DEVICE_NAME[] = {"<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IV-13</a>", "<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IV-13 clock</a>"};
+const char* DEVICE_NAME[] = {"<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IV-13</a>", "<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IV-13 clock</a>"};
 #elif defined(IV_20)
-const char* DEVICE_NAME[] = {"<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IV-20</a>", "<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IV-20 clock</a>"};
+const char* DEVICE_NAME[] = {"<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IV-20</a>", "<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IV-20 clock</a>"};
 #else
-const char* DEVICE_NAME[] = {"<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IN-14/IN-18</a>", "<a href='https://github.com/lvs-vladimir/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IN-14/IN-18 Nixie clock</a>"};
+const char* DEVICE_NAME[] = {"<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IN-14/IN-18</a>", "<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IN-14/IN-18 Nixie clock</a>"};
 #endif
 const char* TAB_LINKS_NAMES[] = {"Главная,Настройки,Инфо,Прошивка,Readme", "Home,Setting,Info,Firmware,Readme"};
 const char* PAGE_TITLE[] = {"Газоразрядные часы", "Nixie tube clock"};
