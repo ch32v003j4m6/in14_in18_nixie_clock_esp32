@@ -78,11 +78,11 @@ void applyLegacyIV13()
   mydata.seconds_switch = o.seconds_switch;
   mydata.dots_switch = o.dots_switch;
   mydata.bright_auto = o.bright_auto;
-  mydata.bright_manual = o.bright_manual;
+  mydata.bright_manual = lumOldToNew(o.bright_manual);   // там шкала была линейной
   mydata.bright_levels = o.bright_levels;
   mydata.bright_hyst = o.bright_hyst;
   memcpy(mydata.bright_lux, o.bright_lux, sizeof(mydata.bright_lux));
-  memcpy(mydata.bright_pct, o.bright_pct, sizeof(mydata.bright_pct));
+  for (byte i = 0; i < BRIGHT_MAX_LEVELS; i++) mydata.bright_pct[i] = lumOldToNew(o.bright_pct[i]);
   mydata.veml_enable = true;
   mydata.cfg_ver = CFG_VER;
   delete legacyIV13;
@@ -95,6 +95,7 @@ void migrateV2();
 void migrateV3();
 void migrateV4();
 void migrateV5();
+void migrateV6();
 
 // Миграция старых настроек этой прошивки (новые поля в конце структуры пришли нулями)
 bool migrateSettings()
@@ -106,6 +107,7 @@ bool migrateSettings()
   if (mydata.cfg_ver < 3) migrateV3();
   if (mydata.cfg_ver < 4) migrateV4();
   if (from >= 2 && from < 5) migrateV5();   // v2 и уровни по умолчанию уже дают новую шкалу
+  if (from >= 1 && from < 6) migrateV6();   // то же для v1
   mydata.cfg_ver = CFG_VER;
   log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d, alarms=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels, mydata.alarm_count);
   return true;
@@ -133,13 +135,21 @@ void migrateV4()
     mydata.alarms[i].volume = volumeOldToNew(mydata.alarms[i].volume);
 }
 
-// v5: яркость подсветки по ощущению (ledLum16 в clock_logic.h) вместо доли мощности — пересчёт,
-// чтобы подсветка светила как раньше (таблица LED_OLD_TO_NEW)
+// v5: яркость подсветки по ощущению (lum16 в clock_logic.h) вместо доли мощности — пересчёт,
+// чтобы подсветка светила как раньше (таблица LUM_OLD_TO_NEW)
 void migrateV5()
 {
-  mydata.led_manual = ledOldToNew(mydata.led_manual);
+  mydata.led_manual = lumOldToNew(mydata.led_manual);
   for (byte i = 0; i < mydata.led_levels && i < BRIGHT_MAX_LEVELS; i++)
-    mydata.led_pct[i] = ledOldToNew(mydata.led_pct[i]);
+    mydata.led_pct[i] = lumOldToNew(mydata.led_pct[i]);
+}
+
+// v6: яркость индикаторов по той же шкале (lum16), ШИМ 12 бит — пересчёт, чтобы светили как раньше
+void migrateV6()
+{
+  mydata.bright_manual = lumOldToNew(mydata.bright_manual);
+  for (byte i = 0; i < mydata.bright_levels && i < BRIGHT_MAX_LEVELS; i++)
+    mydata.bright_pct[i] = lumOldToNew(mydata.bright_pct[i]);
 }
 
 // v3: несколько будильников — прежний единственный становится первым
@@ -175,9 +185,9 @@ void migrateV2()
     mydata.led_hyst = 10;
     for (byte i = 0; i < cnt; i++) {
       mydata.led_lux[i] = constrain(lux[i], 0, 65535);
-      mydata.led_pct[i] = ledOldToNew((val[i] * 100 + 127) / 255);
+      mydata.led_pct[i] = lumOldToNew((val[i] * 100 + 127) / 255);
     }
-    mydata.led_manual = ledOldToNew(mydata.ws2812_brightness ? (mydata.ws2812_brightness * 100 + 127) / 255 : 40);
+    mydata.led_manual = lumOldToNew(mydata.ws2812_brightness ? (mydata.ws2812_brightness * 100 + 127) / 255 : 40);
     sortLedLevels();
   } else {
     setLedDefaults();
@@ -199,7 +209,7 @@ void migrateV1()
   for (byte i = 0; i < num_ranges && n < BRIGHT_MAX_LEVELS; i++) {
     if (mydata.nixie_lux_max[i] <= mydata.nixie_lux_min[i]) continue;
     mydata.bright_lux[n] = constrain(mydata.nixie_lux_min[i], 0, 65535);
-    mydata.bright_pct[n] = (mydata.nixie_bright_val[i] * 100 + 127) / 255;
+    mydata.bright_pct[n] = lumOldToNew((mydata.nixie_bright_val[i] * 100 + 127) / 255);
     n++;
   }
   if (n >= 2) {

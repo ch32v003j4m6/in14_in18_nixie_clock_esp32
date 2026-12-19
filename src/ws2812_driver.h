@@ -102,7 +102,7 @@ static inline void fadeToBlackBy(CRGB *leds, int n, uint8_t amount) {
 
 static rmt_channel_t rmt_ch = RMT_CHANNEL_0;
 static bool rmt_inited = false;
-static uint16_t gBrightness = 65535;   // общая яркость 0..65535 (ledLum16)
+static uint16_t gBrightness = 65535;   // общая яркость 0..65535 (lum16)
 
 static inline void ws2812_set_brightness(uint16_t b) { gBrightness = b; }
 

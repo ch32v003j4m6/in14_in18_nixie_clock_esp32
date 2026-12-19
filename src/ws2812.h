@@ -35,7 +35,7 @@ void ws2812_effect() {
 
   // яркость по уровням освещённости (или ручная) считает AutoBrightness() в loop2, с плавным переходом
   int lb = led_bright;
-  ws2812_set_brightness(lb < 0 ? ledLum16(mydata.led_manual) : (uint16_t)lb);
+  ws2812_set_brightness(lb < 0 ? lum16(mydata.led_manual) : (uint16_t)lb);
 
   byte anim = ws2812_anim;
   if (anim_by_mode) {

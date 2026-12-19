@@ -76,10 +76,6 @@ void test_levels() {
   TEST_ASSERT_EQUAL_UINT8(3, cur);
   TEST_ASSERT_FALSE(sortLevels(l, p, 4, cur));   // уже отсортировано
 
-  TEST_ASSERT_EQUAL_UINT8(0, pctToBright(0));
-  TEST_ASSERT_EQUAL_UINT8(128, pctToBright(50));
-  TEST_ASSERT_EQUAL_UINT8(255, pctToBright(100));
-  TEST_ASSERT_EQUAL_UINT8(255, pctToBright(150));
   TEST_ASSERT_EQUAL_INT(200, fadeTo(-1, 200));
   TEST_ASSERT_EQUAL_INT(150, fadeTo(100, 300));
   TEST_ASSERT_EQUAL_INT(101, fadeTo(100, 102));
@@ -87,26 +83,26 @@ void test_levels() {
 }
 
 void test_led_lum() {
-  TEST_ASSERT_EQUAL_UINT16(0, ledLum16(0));
-  TEST_ASSERT_EQUAL_UINT16(65535, ledLum16(100));
-  TEST_ASSERT_EQUAL_UINT16(65535, ledLum16(150));
-  TEST_ASSERT_TRUE(ledLum16(1) > 0);
+  TEST_ASSERT_EQUAL_UINT16(0, lum16(0));
+  TEST_ASSERT_EQUAL_UINT16(65535, lum16(100));
+  TEST_ASSERT_EQUAL_UINT16(65535, lum16(150));
+  TEST_ASSERT_TRUE(lum16(1) > 0);
   for (int p = 1; p <= 100; p++) {
-    TEST_ASSERT_TRUE(ledLum16(p) > ledLum16(p - 1));
+    TEST_ASSERT_TRUE(lum16(p) > lum16(p - 1));
     // таблица = формула CIE: L* = 4 + 0.96·p
     double L = 4 + 0.96 * p;
     double Y = L > 8 ? pow((L + 16) / 116, 3) : L / 903.3;
-    TEST_ASSERT_INT_WITHIN(1, (int)(Y * 65535 + 0.5), ledLum16(p));
+    TEST_ASSERT_INT_WITHIN(1, (int)(Y * 65535 + 0.5), lum16(p));
   }
-  TEST_ASSERT_INT_WITHIN(700, 13107, ledLum16(50));   // середина шкалы ~ 20 % мощности
+  TEST_ASSERT_INT_WITHIN(700, 13107, lum16(50));   // середина шкалы ~ 20 % мощности
   // пересчёт: прежние % (доля мощности) -> новые светят так же (с точностью шага шкалы)
-  TEST_ASSERT_EQUAL_UINT8(0, ledOldToNew(0));
-  TEST_ASSERT_EQUAL_UINT8(100, ledOldToNew(100));
+  TEST_ASSERT_EQUAL_UINT8(0, lumOldToNew(0));
+  TEST_ASSERT_EQUAL_UINT8(100, lumOldToNew(100));
   for (int v = 1; v <= 100; v++) {
-    TEST_ASSERT_TRUE(ledOldToNew(v) >= ledOldToNew(v - 1));
+    TEST_ASSERT_TRUE(lumOldToNew(v) >= lumOldToNew(v - 1));
     double want = v / 100.0 * 65535;
-    byte n = ledOldToNew(v);
-    double lo = n > 1 ? ledLum16(n - 1) : 0, hi = n < 100 ? ledLum16(n + 1) : 65535;
+    byte n = lumOldToNew(v);
+    double lo = n > 1 ? lum16(n - 1) : 0, hi = n < 100 ? lum16(n + 1) : 65535;
     TEST_ASSERT_TRUE(want >= lo && want <= hi);
   }
 }

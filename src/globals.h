@@ -244,12 +244,13 @@ byte activeTransitionEffect = 0;
 
 const int PWM_CHANNEL = 0;    // ESP32 имеет 16 каналов, которые могут генерировать 16 независимых сигналов.
 const int PWM_FREQ = 15000;//1480;    // Официальный пример ESP32 использует частоту 5000 Гц.
-const int PWM_RESOLUTION = 8; // Мы будем использовать то же разрешение, что и Uno (8 бит, 0-255), но ESP32 может достигать 16 бит.
+const int PWM_RESOLUTION = 12; // 12 бит (0..4095): плавная регулировка внизу шкалы; при 15 кГц ESP32 даёт до 12 бит
 
-// Максимальное значение рабочего цикла, основанное на разрешении ШИМ (будет 255, если разрешение составляет 8 бит)
-const int MAX_DUTY_CYCLE = (int)(pow(2, PWM_RESOLUTION) - 1);
+// Максимальное значение скважности (4095 при 12 битах)
+const int MAX_DUTY_CYCLE = (1 << PWM_RESOLUTION) - 1;
 
-uint8_t nixiePwmValue(uint8_t brightness)
+// Яркость 0..MAX_DUTY_CYCLE -> значение ШИМ (у IV-13/IV-20 управление инверсное)
+uint16_t nixiePwmValue(uint16_t brightness)
 {
 #if defined(IV_13) || defined(IV_20)
   return MAX_DUTY_CYCLE - brightness;
@@ -281,7 +282,7 @@ uint16_t vemllux;
 // Яркость индикаторов: уровни по освещённости с гистерезисом
 byte bright_level = 0;            // текущий уровень (индекс в mydata.bright_*)
 byte bright_target_pct = 100;     // целевая яркость, %
-int bright_duty = -1;             // текущая яркость 0..255 (до инверсии для IV), -1 — ещё не задана
+int bright_duty = -1;             // текущая яркость 0..4095 (до инверсии для IV), -1 — ещё не задана
 bool bright_preview = false;      // предпросмотр яркости при настройке в веб-интерфейсе
 uint32_t bright_preview_start = 0;
 byte bright_preview_pct = 0;
@@ -289,7 +290,7 @@ byte bright_preview_pct = 0;
 // Яркость подсветки WS2812: то же самое для mydata.led_*
 byte led_level = 0;
 byte led_target_pct = 100;
-int led_bright = -1;              // текущая яркость 0..65535 (ledLum16), -1 — ещё не задана
+int led_bright = -1;              // текущая яркость 0..65535 (lum16), -1 — ещё не задана
 bool led_preview = false;
 uint32_t led_preview_start = 0;
 byte led_preview_pct = 0;
