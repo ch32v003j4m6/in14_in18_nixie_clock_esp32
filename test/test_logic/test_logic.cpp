@@ -1,0 +1,114 @@
+// Тесты чистой логики часов (src/clock_logic.h) на компьютере: pio test -e native
+#include <unity.h>
+#include <math.h>
+#include "clock_logic.h"
+
+void setUp() {}
+void tearDown() {}
+
+static void checkNext(int d, int m0, int y2, int ed, int em0, int ey2) {
+  dateAdvance(d, m0, y2);
+  TEST_ASSERT_EQUAL_INT(ed, d);
+  TEST_ASSERT_EQUAL_INT(em0, m0);
+  TEST_ASSERT_EQUAL_INT(ey2, y2);
+}
+
+void test_date_advance() {
+  checkNext(19, 11, 26, 20, 11, 26);   // обычный день
+  checkNext(30, 3, 26, 1, 4, 26);      // 30 апреля -> 1 мая
+  checkNext(31, 11, 26, 1, 0, 27);     // Новый год
+  checkNext(28, 1, 27, 1, 2, 27);      // 2027 не високосный
+  checkNext(28, 1, 28, 29, 1, 28);     // 2028 високосный
+  checkNext(29, 1, 28, 1, 2, 28);
+  checkNext(31, 11, 99, 1, 0, 0);      // 2099 -> 2000
+}
+
+void test_weekday() {
+  // 0 — Пн … 6 — Вс; даты сверены с date(1)
+  TEST_ASSERT_EQUAL_UINT8(5, weekdayMon0(19, 11, 26));   // 19.12.2026 — суббота
+  TEST_ASSERT_EQUAL_UINT8(3, weekdayMon0(1, 0, 26));     // 01.01.2026 — четверг
+  TEST_ASSERT_EQUAL_UINT8(1, weekdayMon0(29, 1, 28));    // 29.02.2028 — вторник
+  TEST_ASSERT_EQUAL_UINT8(5, weekdayMon0(1, 0, 0));      // 01.01.2000 — суббота
+  TEST_ASSERT_EQUAL_UINT8(3, weekdayMon0(31, 11, 99));   // 31.12.2099 — четверг
+  TEST_ASSERT_EQUAL_UINT8(3, weekdayMon0(14, 2, 24));    // 14.03.2024 — четверг
+  // семь дней подряд — все дни недели по кругу
+  int d = 1, m = 5, y = 26;
+  byte w = weekdayMon0(d, m, y);
+  for (int i = 0; i < 400; i++) {
+    dateAdvance(d, m, y);
+    byte n = weekdayMon0(d, m, y);
+    TEST_ASSERT_EQUAL_UINT8((w + 1) % 7, n);
+    w = n;
+  }
+}
+
+void test_time_in_range() {
+  TEST_ASSERT_TRUE(time_in_range(10, 0, 9, 0, 18, 0));
+  TEST_ASSERT_FALSE(time_in_range(18, 0, 9, 0, 18, 0));    // конец не входит
+  TEST_ASSERT_TRUE(time_in_range(9, 0, 9, 0, 18, 0));      // начало входит
+  TEST_ASSERT_TRUE(time_in_range(23, 30, 22, 0, 7, 0));    // через полночь
+  TEST_ASSERT_TRUE(time_in_range(3, 0, 22, 0, 7, 0));
+  TEST_ASSERT_FALSE(time_in_range(12, 0, 22, 0, 7, 0));
+}
+
+void test_levels() {
+  const uint16_t lux[4] = {0, 15, 50, 100};
+  TEST_ASSERT_EQUAL_UINT8(2, selectLevel(60, lux, 4, 255, 10));   // без текущего — по порогу
+  TEST_ASSERT_EQUAL_UINT8(0, selectLevel(-5, lux, 4, 255, 10));
+  TEST_ASSERT_EQUAL_UINT8(3, selectLevel(5000, lux, 4, 255, 10));
+  // гистерезис 10 %: вверх с уровня 1 только с 55 лк, вниз с уровня 2 только ниже 45 лк
+  TEST_ASSERT_EQUAL_UINT8(1, selectLevel(52, lux, 4, 1, 10));
+  TEST_ASSERT_EQUAL_UINT8(2, selectLevel(56, lux, 4, 1, 10));
+  TEST_ASSERT_EQUAL_UINT8(2, selectLevel(46, lux, 4, 2, 10));
+  TEST_ASSERT_EQUAL_UINT8(1, selectLevel(44, lux, 4, 2, 10));
+  // порядок уровней в массиве не важен
+  const uint16_t shuffled[4] = {50, 0, 100, 15};
+  TEST_ASSERT_EQUAL_UINT8(0, selectLevel(60, shuffled, 4, 255, 0));
+
+  uint16_t l[4] = {100, 0, 50, 15};
+  byte p[4] = {90, 10, 60, 30};
+  byte cur = 0;   // уровень с порогом 100
+  TEST_ASSERT_TRUE(sortLevels(l, p, 4, cur));
+  const uint16_t el[4] = {0, 15, 50, 100};
+  const byte ep[4] = {10, 30, 60, 90};
+  TEST_ASSERT_EQUAL_UINT16_ARRAY(el, l, 4);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(ep, p, 4);
+  TEST_ASSERT_EQUAL_UINT8(3, cur);
+  TEST_ASSERT_FALSE(sortLevels(l, p, 4, cur));   // уже отсортировано
+
+  TEST_ASSERT_EQUAL_UINT8(0, pctToBright(0));
+  TEST_ASSERT_EQUAL_UINT8(128, pctToBright(50));
+  TEST_ASSERT_EQUAL_UINT8(255, pctToBright(100));
+  TEST_ASSERT_EQUAL_UINT8(255, pctToBright(150));
+  TEST_ASSERT_EQUAL_INT(200, fadeTo(-1, 200));
+  TEST_ASSERT_EQUAL_INT(150, fadeTo(100, 300));
+  TEST_ASSERT_EQUAL_INT(101, fadeTo(100, 102));
+  TEST_ASSERT_EQUAL_INT(99, fadeTo(100, 98));
+}
+
+void test_volume() {
+  TEST_ASSERT_EQUAL_UINT16(0, buzzerDuty(0));
+  TEST_ASSERT_EQUAL_UINT16(2048, buzzerDuty(100));   // 50 % скважности — максимум
+  TEST_ASSERT_EQUAL_UINT16(2048, buzzerDuty(200));
+  for (int v = 1; v <= 100; v++) {
+    TEST_ASSERT_TRUE(buzzerDuty(v) >= buzzerDuty(v - 1));
+    // таблица = формула: амплитуда −30 дБ … 0 дБ, скважность asin(A)/π
+    double a = pow(10.0, -(100 - v) * 30.0 / (99.0 * 20.0));
+    double d = asin(a) / M_PI * 4096.0;
+    TEST_ASSERT_INT_WITHIN(1, (int)(d + 0.5), buzzerDuty(v));
+  }
+  TEST_ASSERT_EQUAL_UINT8(0, volumeOldToNew(0));
+  TEST_ASSERT_EQUAL_UINT8(100, volumeOldToNew(100));
+  TEST_ASSERT_EQUAL_UINT8(47, volumeOldToNew(10));
+  for (int v = 1; v <= 100; v++) TEST_ASSERT_TRUE(volumeOldToNew(v) >= volumeOldToNew(v - 1));
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_date_advance);
+  RUN_TEST(test_weekday);
+  RUN_TEST(test_time_in_range);
+  RUN_TEST(test_levels);
+  RUN_TEST(test_volume);
+  return UNITY_END();
+}

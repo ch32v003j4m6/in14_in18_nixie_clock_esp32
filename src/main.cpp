@@ -1,40 +1,39 @@
-//19.12.25 Прошика часов на газорвзрядных индикаторах IN-14 и IN-18
-//
-#include <variables.h>
-#include <setting.h>
-#include <task.h>
+// Прошивка часов на газоразрядных индикаторах IN-14 / IN-18 и ВЛИ IV-13 / IV-20 (ESP32).
+// Сборка одним файлом: все части подключаются здесь, порядок важен — каждая часть использует только то,
+// что подключено выше. Модель часов задаётся флагом сборки (см. platformio.ini).
 
-void md5(char * apimd5) {
-  unsigned char * hash = MD5::make_hash(apimd5);
-  char * md5str = MD5::make_digest(hash, 16);
-  snprintf(mydata.NarodmoonApiMD5, sizeof(mydata.NarodmoonApiMD5), "%s", md5str);
-  free(md5str);
-  free(hash);
-}
+// данные и состояние
+#include <hw_config.h>
+#include <settings_data.h>
+#include <event_log.h>
+#include <clock_logic.h>
+#include <melodies.h>
+#include <globals.h>
 
-String httpGETRequest(const char * serverName) {
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setTimeout(5);            // у WiFiClientSecure — в секундах
-  client.setHandshakeTimeout(8);   // по умолчанию 120 с
-  HTTPClient http;
-  http.begin(client, serverName);
-  http.setTimeout(3000);
-  unsigned long t = millis();
-  int httpResponseCode = http.GET();
-  String payload = "{}";
-  if (httpResponseCode == HTTP_CODE_OK) {
-    payload = http.getString();
-  } else {
-    log_add('W', "HTTP %d -> %s", httpResponseCode, serverName);
-  }
-  http.end();
-  log_add('D', "HTTP %dms %s", millis() - t, serverName);
-  return payload;
-}
+// время, сеть, яркость, индикаторы
+#include <ntp_time.h>
+#include <wifi_conn.h>
+#include <ota.h>
+#include <brightness.h>
+#include <hw_timers.h>
+#include <display.h>
 
-#include <getTemp.h>
-#include <webui.h>
+// задачи FreeRTOS и звук
+#include <ws2812.h>
+#include <tasks.h>
+#include <sound.h>
+#include <loop2.h>
+
+// интернет-сервисы и веб-интерфейс
+#include <net_services.h>
+#include <web_helpers.h>
+#include <web_server.h>
+#include <web_info.h>
+#include <web_pages.h>
+#include <web_actions.h>
+
+// эффекты смены цифр, основной цикл и запуск
 #include <effects.h>
-#include <loop.h>
+#include <loop1.h>
+#include <settings_migrate.h>
 #include <setup.h>
