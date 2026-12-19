@@ -147,6 +147,46 @@ void RunDots()
 }
 #endif
 
+#ifdef IN_14
+// Точки IN-14: у каждой лампы левая и правая, позиции 0..11 слева направо (лампа = поз / 2)
+void in14SetDot(byte pos)
+{
+  if (pos < 12) bufer[buferDot[pos]] |= (1 << DotMooveBufer[pos]);
+}
+
+// Анимация точек в режиме времени (mydata.iv13_dots_anim, общая настройка с IV):
+// 0 — бегущая (за секунду через все лампы, туда и обратно), 1 — две точки-разделителя мигают,
+// 2 — разделители попеременно, 3 — без точек
+void in14Dots()
+{
+  static const byte SEP1 = 4, SEP2 = 7;   // крайние точки минутных ламп: левая у 3-й, правая у 4-й
+  if (!mydata.dots_switch) dots_anim_cur = mydata.iv13_dots_anim;
+  else if (DotRandomTimer.isReady()) {
+    dots_anim_cur = random(0, 3);   // «случайная» — без варианта «без точек»
+  }
+  switch (dots_anim_cur) {
+    case 0:
+      // направление задаёт loop1 в начале каждой секунды (dmooveright / dmooveleft), шаг — DotTimer
+      if (DotTimer.isReady()) {
+        if (dmooveright) dmoove++;
+        if (dmooveleft) dmoove--;
+        if (dmoove >= 11) { dmoove = 11; dmooveleft = true; dmooveright = false; }
+        if (dmoove <= 0) { dmoove = 0; dmooveleft = false; dmooveright = true; }
+      }
+      in14SetDot(dmoove);
+      break;
+    case 1:
+      if (second & 0x01) { in14SetDot(SEP1); in14SetDot(SEP2); }
+      break;
+    case 2:
+      in14SetDot((second & 0x01) ? SEP2 : SEP1);
+      break;
+    default:
+      break;
+  }
+}
+#endif
+
 void UpdateDisplay()
 {
 #if defined(IV_13) || defined(IV_20)
@@ -155,7 +195,7 @@ void UpdateDisplay()
 #ifdef IV_20
   set_iv20_dec_buffer();
 #endif
-  hspi->beginTransaction(SPISettings(100000, MSBFIRST, SPI_MODE3));
+  hspi->beginTransaction(SPISettings(dispSpiHz, MSBFIRST, SPI_MODE3));
 #ifdef IV_20
   for (int8_t i = 7; i >= 0; i--) hspi->transfer(dec_buffer[i]);
 #else
@@ -187,36 +227,10 @@ void UpdateDisplay()
   #endif
 
 #ifdef IN_14
-  if ((display == 0) && timeon)
-  {
-    if (DotTimer.isReady())
-    {
-      if (dmooveright)
-      {
-        dmoove++;
-      }
-      if (dmooveleft)
-      {
-        dmoove--;
-      }
-      if (dmoove >= 11)
-      {
-        dmoove = 11;
-        dmooveleft = true;
-        dmooveright = false;
-      }
-      if (dmoove <= 0)
-      {
-        dmoove = 0;
-        dmooveleft = false;
-        dmooveright = true;
-      }
-      // Serial.println(dmoove);
-    }
-    bufer[buferDot[dmoove]] |= (1 << DotMooveBufer[dmoove]);
-  } else if (clean_active) {
+  if ((display == 0) && timeon) in14Dots();
+  else if (clean_active) {
     byte k = clean_step % 12;   // тренировка катодов: точки тоже по очереди
-    bufer[buferDot[k]] |= (1 << DotMooveBufer[k]);
+    in14SetDot(k);
   }
   hv5222_3 |= (bufer[5] << 20);
   hv5222_2 |= (bufer[2] << 26) | (bufer[3] << 14) | bufer[4];
@@ -227,7 +241,7 @@ void UpdateDisplay()
   if (lamp_plus_hv32) hv5222_1 |= (1 << 7);//+
 #endif
 
-  hspi->beginTransaction(SPISettings(100000, MSBFIRST, SPI_MODE2));
+  hspi->beginTransaction(SPISettings(dispSpiHz, MSBFIRST, SPI_MODE2));
   CS_OFF_HSPI;
 
   #ifdef IN_14

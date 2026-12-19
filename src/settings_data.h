@@ -3,7 +3,7 @@
 
 #define BRIGHT_MAX_LEVELS 8   // максимум уровней яркости индикаторов
 #define NAROD_MAX 8           // максимум датчиков narodmon с одного прибора
-#define CFG_VER 8             // версия миграции настроек (поле cfg_ver)
+#define CFG_VER 9             // версия миграции настроек (поле cfg_ver)
 
 #define ALARM_MAX 6
 struct AlarmCfg {
@@ -75,7 +75,7 @@ struct Data {
   int ws2812_lux_min_extra[2];
   int ws2812_lux_max_extra[2];
   byte ws2812_bright_val_extra[2];
-  byte iv13_dots_anim;
+  byte iv13_dots_anim;   // анимация точек IV-13 / IV-20 / IN-14 (имя прежнее — формат файла настроек)
   // --- новые поля добавляются только в конец: FileData (addWithoutWipe) дописывает их к старому файлу ---
   char wifi_pass[64];                       // пароль WiFi, WPA до 63 символов
   byte bright_auto;                         // 1 — яркость индикаторов по датчику, 0 — ручная

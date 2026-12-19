@@ -143,14 +143,14 @@ void action(GyverPortal& ui) {
     int p = levelActions("bl", "bp", "brm", "br_add", mydata.bright_lux, mydata.bright_pct, mydata.bright_levels, bright_level);
     if (p >= 0) startBrightPreview(p);   // 3 с показать выбранную яркость
   }
-  clickClamp("anim_change", mydata.anim_change, 0, 3);
+  clickClamp("anim_change", mydata.anim_change, 0, 4);
   if (ui.clickInt("anim_by_mode", mydata.anim_by_mode));
   clickClamp("anim_time_mode", mydata.anim_time_mode, 0, 19);
   clickClamp("anim_data_mode", mydata.anim_data_mode, 0, 19);
   clickClamp("anim_change_sec", mydata.anim_change_sec, 1, 255);
   clickClamp("animdots", mydata.animdots, 0, 12);
-#if defined(IV_13) || defined(IV_20)
-  clickClamp("iv13_dots_anim", mydata.iv13_dots_anim, 0, 2);
+#if defined(IV_13) || defined(IV_20) || defined(IN_14)
+  clickClamp("iv13_dots_anim", mydata.iv13_dots_anim, 0, DOTS_ANIM_COUNT - 1);
   if (ui.clickInt("dots_switch", mydata.dots_switch));
 #endif
     clickClamp("autoshow_sec", mydata.autoshow_min, 5, 255);

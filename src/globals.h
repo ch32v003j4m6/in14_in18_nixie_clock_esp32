@@ -201,7 +201,8 @@ int32_t DotMooveBufer[12] = {6, 5, 6, 5, 6, 5, 6, 5, 6, 5, 6, 5};
 boolean flipIndics[6];
 
 byte display = 0;
-byte effects = 2;
+byte effects = 2;               // эффект смены цифр: 0 — обычный, 1 — перебор, 2 — кроссфейд, 3 — затухание
+uint32_t dispSpiHz = 100000;    // частота SPI индикаторов; на время эффекта «затухание» — выше (effects.h)
 byte off_effects = 0;
 byte on_effects = 0;
 int32_t dmoove = 0;
@@ -331,9 +332,9 @@ String SensorsAutoShowSelect2;
 byte autoshow_value_map[16];
 String WiFI_List;
 char buffer[7] = "";
+timerMinim DotRandomTimer(60000);   // «случайные точки»: смена анимации раз в минуту
 #if defined(IV_13) || defined(IV_20)
 byte dec_buffer[8];
-timerMinim DotRandomTimer(60000);
 bool seg_anim_active = false;
 uint16_t seg_current[6];
 uint16_t seg_target[6];
@@ -351,6 +352,12 @@ byte scan_count = 0;
 int optemperature, oppressure, ophumidity;
 bool owm_valid = false;               // погода хотя бы раз получена (0 °C — тоже значение)
 volatile bool owm_request = false;    // запросить погоду в networkTask (кнопка в настройках)
-byte dots_anim_cur = 0;               // текущая анимация точек IV (при «случайной» — меняется, настройку не трогает)
+byte dots_anim_cur = 0;               // текущая анимация точек IV и IN-14 (при «случайной» — меняется, настройку не трогает)
+// число вариантов анимации точек (mydata.iv13_dots_anim): у IN-14 — две точки в каждой лампе, вариантов больше
+#ifdef IN_14
+#define DOTS_ANIM_COUNT 4
+#else
+#define DOTS_ANIM_COUNT 3
+#endif
 int usdRubRate;
 bool ap_show_scroll = false;

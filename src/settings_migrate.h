@@ -98,6 +98,7 @@ void migrateV5();
 void migrateV6();
 void migrateV7();
 void migrateV8();
+void migrateV9();
 
 // Миграция старых настроек этой прошивки (новые поля в конце структуры пришли нулями)
 bool migrateSettings()
@@ -112,6 +113,7 @@ bool migrateSettings()
   if (from >= 1 && from < 6) migrateV6();   // то же для v1
   if (from < 7) migrateV7();
   if (from < 8) migrateV8();
+  if (from < 9) migrateV9();
   mydata.cfg_ver = CFG_VER;
   log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d, alarms=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels, mydata.alarm_count);
   return true;
@@ -169,6 +171,16 @@ void migrateV7()
 void migrateV8()
 {
   mydata.tz_idx = tzIndexForGmt(mydata.GMT);
+}
+
+// v9: у IN-14 появилась настройка анимации точек — начать с прежней бегущей, без «случайной»
+// (поля раньше у IN-14 не использовались и могли быть любыми)
+void migrateV9()
+{
+#ifdef IN_14
+  mydata.iv13_dots_anim = 0;
+  mydata.dots_switch = 0;
+#endif
 }
 
 // v3: несколько будильников — прежний единственный становится первым

@@ -63,11 +63,16 @@ const char* DISPLAY_DATA_LABEL[] = {"Данные дисплея", "Display data
 const char* DISPLAY_DATA_SHOW_SWITCH[] = {"Автопоказ", "Auto show"};
 const char* SETTING_ANIM_NAME[] = {"Эффект цифр:", "Digit effect:"};
 const char* SETTING_ANIM_SEC_NAME[] = {"Смена через (сек):", "Change every (sec):"};
-const char* SETTING_ANIM_ARRAY[] = {"Автоцикл,Обычный,Перебор,Кроссфейд", "Auto cycle,None,Sequential,Crossfade"};
+const char* SETTING_ANIM_ARRAY[] = {"Автоцикл,Обычный,Перебор,Кроссфейд,Затухание", "Auto cycle,None,Sequential,Crossfade,Fade out / in"};
 const char* DISPLAY_MODE_ANIM_NAME[] = {"Анимация режимов:", "Mode change animation:"};
 const char* DISPLAY_MODE_ANIM_ARRAY[] = {"Случайная,Слева направо,Справа налево,К центру,От центра,Случ. лампы,Чётн->нечётн,Нечётн->чётн,Перебор цифр,Кроссфейд,-> LTR,<- RTL,Случ. перебор", "Random,Left to right,Right to left,To center,From center,Random tubes,Even then odd,Odd then even,Digit switch,Crossfade,Marquee LTR,Marquee RTL,Random digit flip"};
-const char* DISPLAY_DOTS_ANIM_NAME[] = {"Анимация точек IV-13:", "IV-13 dots animation:"};
+const char* DISPLAY_DOTS_ANIM_NAME[] = {"Анимация точек:", "Dots animation:"};
+#ifdef IN_14
+const char* DISPLAY_DOTS_ANIM_ARRAY[] = {"Бегущая,Мигают разделители,Разделители попеременно,Без точек",
+                                         "Running,Blinking separators,Alternating separators,No dots"};
+#else
 const char* DISPLAY_DOTS_ANIM_ARRAY[] = {"Бегущая,Две точки,Попеременно", "Running,Two dots,Alternate"};
+#endif
 const char* DISPLAY_DOTS_RANDOM_SWITCH[] = {"Случайные точки", "Random dots"};
 
 const char* SETTING_WEB_AUTH_NAME[] = {"Защита веб-интерфейса", "Web interface security"};

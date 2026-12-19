@@ -304,7 +304,7 @@ M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_SEC_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpi
 
 GP.BREAK();
 M_BOX(GP_LEFT, gpLabel(DISPLAY_MODE_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("animdots", DISPLAY_MODE_ANIM_ARRAY[mydata.lng], mydata.animdots, 0, 0, 1);););
-#if defined(IV_13) || defined(IV_20)
+#if defined(IV_13) || defined(IV_20) || defined(IN_14)
 GP.BREAK();
 M_BOX(GP_LEFT, gpLabel(DISPLAY_DOTS_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("iv13_dots_anim", DISPLAY_DOTS_ANIM_ARRAY[mydata.lng], mydata.iv13_dots_anim, 0, 0, 1);););
 GP.BREAK();

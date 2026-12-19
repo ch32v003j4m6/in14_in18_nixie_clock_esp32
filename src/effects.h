@@ -60,6 +60,71 @@ void CrossFade()
           Nixie[0], Nixie[1], Nixie[2], Nixie[3], Nixie[4], Nixie[5]);
 }
 
+// ---------- Затухание: меняющиеся лампы плавно гаснут, затем плавно загораются новой цифрой ----------
+// Яркость отдельной лампы задаёт программный ШИМ: за период FADE_PERIOD_US лампа часть времени
+// показывает цифру, остальное — погашена (общую яркость по-прежнему задаёт аппаратный ШИМ).
+// Яркость меняется по шкале ощущения (lum16, как регулировка яркости), поэтому затухание равномерное.
+// Чтобы короткие включения в начале и конце были точными, SPI на это время ускоряется: при 100 кГц
+// одна запись в регистры длится ~1 мс, при 1 МГц — ~0,1 мс.
+#define FADE_STEP_MS 200        // длительность затухания и длительность разгорания
+#define FADE_PERIOD_US 5000     // период программного ШИМ: 200 Гц, без заметного мерцания
+#define FADE_SPI_HZ 1000000
+
+static void fadeShow(const int* digits)
+{
+  for (byte i = 0; i < 6; i++) Nixie[i] = digits[i];
+  UpdateDisplay();
+}
+
+// lit — цифры, у которых меняющиеся лампы горят; dark — те же лампы погашены. out — гаснет или разгорается
+static void fadePhase(const int* lit, const int* dark, bool out)
+{
+  const uint32_t total = FADE_STEP_MS * 1000UL;
+  uint32_t xfer = 150;   // длительность одной записи в регистры, мкс (уточняется на ходу)
+  uint32_t t0 = micros();
+  for (;;) {
+    uint32_t el = micros() - t0;
+    if (el >= total) break;
+    byte pct = el * 100UL / total;
+    if (out) pct = 100 - pct;
+    uint32_t on = (uint32_t)lum16(pct) * FADE_PERIOD_US / 65535UL;   // сколько гореть за период
+    uint32_t start = micros();
+    if (on > xfer / 2) {
+      fadeShow(lit);
+      // цифра видна с конца этой записи до конца следующей (погашенной): ждём on - xfer
+      uint32_t lit_at = micros();
+      if (on > xfer) while (micros() - lit_at < on - xfer) {}
+    }
+    uint32_t d0 = micros();
+    fadeShow(dark);
+    xfer = micros() - d0;
+    uint32_t spent = micros() - start;
+    if (spent < FADE_PERIOD_US) delayMicroseconds(FADE_PERIOD_US - spent);
+  }
+}
+
+// Вызывается из loop1 в начале новой секунды (режим времени, эффект «затухание»)
+void FadeDigits()
+{
+  int oldD[6], newD[6], oldDark[6], newDark[6];
+  for (byte i = 0; i < 6; i++) oldD[i] = Nixie[i];
+  SetNixie();
+  bool any = false;
+  for (byte i = 0; i < 6; i++) {
+    newD[i] = Nixie[i];
+    bool ch = oldD[i] != newD[i];
+    any |= ch;
+    oldDark[i] = ch ? 10 : oldD[i];
+    newDark[i] = ch ? 10 : newD[i];
+  }
+  if (!any) return;
+  dispSpiHz = FADE_SPI_HZ;
+  fadePhase(oldD, oldDark, true);
+  fadePhase(newD, newDark, false);
+  dispSpiHz = 100000;
+  fadeShow(newD);
+}
+
 void CrossFadeNixie()
 {
   int old_nixie[6];

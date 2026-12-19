@@ -210,6 +210,14 @@ void prepareDisplayTarget(byte targetDisplay)
             SetNixie();
           }
           break;
+        case 3:
+          if (lastCrossFadeSecond != second) {
+            lastCrossFadeSecond = second;
+            FadeDigits();
+          } else {
+            SetNixie();
+          }
+          break;
         default:
           SetNixie();
           break;
@@ -297,7 +305,7 @@ void prepareDisplayTarget(byte targetDisplay)
     if (rotateCounter >= interval) {
       rotateCounter = 0;
       effects++;
-      if (effects > 2) effects = 0;
+      if (effects > 3) effects = 0;
       log_add('D', "EFF cycle: (int=%ds)", effects, interval);
     }
   } else {
@@ -307,6 +315,7 @@ void prepareDisplayTarget(byte targetDisplay)
       case 1: target = 0; break;
       case 2: target = 1; break;
       case 3: target = 2; break;
+      case 4: target = 3; break;
       default: target = effects; break;
     }
     if (target != effects) {

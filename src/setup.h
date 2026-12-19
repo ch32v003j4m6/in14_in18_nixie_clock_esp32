@@ -82,7 +82,9 @@ memset(log_entries, 0, sizeof(log_entries));
   }
   if (mydata.animdots > 12) mydata.animdots = 0;
 #if defined(IV_13) || defined(IV_20)
-  if (mydata.iv13_dots_anim > 2) mydata.iv13_dots_anim = 1;
+  if (mydata.iv13_dots_anim >= DOTS_ANIM_COUNT) mydata.iv13_dots_anim = 1;
+#else
+  if (mydata.iv13_dots_anim >= DOTS_ANIM_COUNT) mydata.iv13_dots_anim = 0;
 #endif
   if (mydata.autoshow_slots > 5) mydata.autoshow_slots = 5;
   if (mydata.autoshow_select[0] != 0) {
@@ -171,6 +173,7 @@ memset(log_entries, 0, sizeof(log_entries));
   minute = 22;
   second = 00;
   if (mydata.anim_change_sec == 0) mydata.anim_change_sec = 30;
+  if (mydata.anim_change > 4) mydata.anim_change = 0;
 
   // синхронизацию времени (SNTP) запускает networkTask, как только есть WiFi (ntpService в tasks.h)
   SwitchDisplayTimer.stop();
