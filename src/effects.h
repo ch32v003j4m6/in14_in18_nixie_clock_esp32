@@ -1,5 +1,6 @@
 void CrossFade()
 {
+  npwmStopNow();
   int time1 = 4020;
   int time2 = 0;
   int hourchange, minutecgange, secondchange;
@@ -106,6 +107,7 @@ static void fadePhase(const int* lit, const int* dark, bool out)
 // Вызывается из loop1 в начале новой секунды (режим времени, эффект «затухание»)
 void FadeDigits()
 {
+  npwmStopNow();
   int oldD[6], newD[6], oldDark[6], newDark[6];
   for (byte i = 0; i < 6; i++) oldD[i] = Nixie[i];
   SetNixie();
@@ -127,6 +129,7 @@ void FadeDigits()
 
 void CrossFadeNixie()
 {
+  npwmStopNow();   // свой программный ШИМ: анимация яркости не должна перехватывать кадры
   int old_nixie[6];
   for (int i = 0; i < 6; i++) old_nixie[i] = Nixie[i];
 

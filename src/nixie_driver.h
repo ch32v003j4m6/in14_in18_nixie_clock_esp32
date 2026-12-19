@@ -39,6 +39,7 @@ uint32_t npwmDigit[6][NIXIE_WORDS];  // катоды цифры каждой л�
 uint32_t npwmDots[6][NIXIE_WORDS];   // её точки (анимация точек идёт без задержки)
 uint32_t npwmExtra[NIXIE_WORDS];     // символьные лампы °C, %, +, −
 volatile bool banimWanted = false;   // loop1: анимация должна работать сейчас
+volatile bool banimFastStop = false; // выключить сразу, без плавного выхода (эффекты со своим ШИМ)
 volatile bool npwmActive = false;    // вывод ведёт npwmTask, UpdateDisplay только готовит кадр
 volatile uint32_t banimSecUs = 0;    // micros() начала текущей секунды (loop1)
 volatile uint32_t banimSecSeq = 0;   // номер секунды — по его смене задача видит новую секунду
@@ -138,6 +139,11 @@ void npwmTask(void* pv)
   bool wait = true;
   uint32_t dueAt = 0;   // когда должно было наступить ожидаемое событие (для диагностики)
   int32_t k = 0;   // доля анимации, Q15: 0 — все лампы 100 %, 32768 — анимация полностью
+  // Смена общей яркости при входе в анимацию / выходе (ручная <-> по датчику): аппаратный ШИМ меняется
+  // сразу, а уровни ламп компенсируются, чтобы видимая яркость шла плавно от одного состояния к другому:
+  // уровень = (1 − x)·fullQ + x·уровень_анимации·animQ, x = k / 32768 (без смены оба = 1,0).
+  uint32_t fullQ = 32768, animQ = 32768;
+  bool wasWanted = false;
   const int32_t kStep = 32768L * NPWM_PERIOD_US / (BANIM_RAMP_MS * 1000L);
   for (;;) {
     if (!npwmActive) {
@@ -146,6 +152,8 @@ void npwmTask(void* pv)
       // запуск: все лампы на фоне в покое, на лампах — актуальные цифры
       brightAnimSetParams(p, mydata.wave_min, mydata.anim_peak, mydata.wave_attack, mydata.wave_decay, mydata.wave_step, mydata.anim_power);
       for (byte i = 0; i < 6; i++) { tubeAnimReset(tube[i], p); pending[i] = false; }
+      fullQ = animQ = 32768;
+      wasWanted = false;
       portENTER_CRITICAL(&npwmMux);
       memcpy(shown, npwmDigit, sizeof(shown));
       lastSeq = banimSecSeq;
@@ -200,7 +208,24 @@ void npwmTask(void* pv)
       bool wave = mode == BANIM_WAVE_RTL || mode == BANIM_WAVE_LTR || mode == BANIM_WAVE_PING_PONG;
       bool sync = mydata.anim_sync && wave && wanted;
       brightAnimSetParams(p, mydata.wave_min, mydata.anim_peak, mydata.wave_attack, mydata.wave_decay, mydata.wave_step, mydata.anim_power);
-      k = wanted ? min<int32_t>(k + kStep, 32768) : max<int32_t>(k - kStep, 0);
+      if (wanted != wasWanted) {
+        wasWanted = wanted;
+        fullQ = animQ = 32768;
+        int from, to;
+        if (!(banimFastStop && !wanted) && brightJump(brightTargetPct(wanted), from, to)) {
+          uint32_t c = (uint32_t)from * 32768UL / (uint32_t)to;   // прежняя яркость относительно новой
+          if (wanted) {
+            // вход: «все лампы 100 %» при прежней яркости. Только если новая ярче: иначе обе
+            // перемены и так уменьшают яркость, их даёт обычный плавный переход
+            if (to > from) fullQ = c;
+            else { portENTER_CRITICAL(&brightMux); bright_duty = from; brightWrite(); portEXIT_CRITICAL(&brightMux); }
+          } else {
+            animQ = c;   // выход: кадр анимации при прежней яркости (пик, если ярче 100 %, ограничен)
+          }
+        }
+      }
+      k = wanted ? min<int32_t>(k + kStep, 32768) : (banimFastStop ? 0 : max<int32_t>(k - kStep, 0));
+      if (k == 32768) fullQ = animQ = 32768;   // вход закончен — компенсация больше не нужна
       if (k == 0 && !wanted) {
         // анимация закончилась: все лампы на 100 %, актуальные цифры; дальше выводит UpdateDisplay
         uint32_t w[NIXIE_WORDS];
@@ -234,7 +259,10 @@ void npwmTask(void* pv)
         if (mode == BANIM_CHANGED_DIGITS && wanted && changed) tubeAnimTrigger(tube[i], now);   // вспышка
         if (!sync && changed) memcpy(shown[i], digit[i], sizeof(shown[i]));   // без синхронизации — сразу
         uint32_t lvl = tubeAnimUpdate(tube[i], now, p);
-        lvl = 32768 - (((32768 - lvl) * (uint32_t)k) >> 15);   // плавный вход / выход
+        // плавный вход / выход (с компенсацией смены общей яркости)
+        uint64_t mix = (uint64_t)(32768 - k) * fullQ + (((uint64_t)lvl * animQ) >> 15) * (uint32_t)k;
+        lvl = (uint32_t)(mix >> 15);
+        if (lvl > 32768) lvl = 32768;
         onUs[i] = (lvl * NPWM_PERIOD_US) >> 15;
       }
     }
@@ -277,6 +305,19 @@ void npwmHoldEnd()
   if (npwmTaskHandle) xTaskNotifyGive(npwmTaskHandle);
 }
 
+// Эффекты переходов со своим программным ШИМ (кроссфейд режимов, затухание, кроссфейд цифр) чередуют
+// кадры через UpdateDisplay с паузами в микросекунды. Пока выводом управляет задача ШИМ (плавный выход
+// 250 мс после смены режима), такие кадры она подхватывала бы раз в 5 мс — эффект превращался в мелькание.
+// Поэтому перед ними анимация выключается сразу (не дольше 20 мс).
+void npwmStopNow()
+{
+  if (!npwmActive || !npwmTaskHandle) return;
+  banimWanted = false;
+  banimFastStop = true;
+  xTaskNotifyGive(npwmTaskHandle);
+  for (byte i = 0; i < 20 && npwmActive; i++) vTaskDelay(1);
+}
+
 void npwmInit()
 {
   banimParams.lutPowerX10 = 0;
@@ -286,5 +327,6 @@ void npwmInit()
 }
 #else
 void npwmHoldBegin() {}   // IV-13 / IV-20: программного ШИМ нет
+void npwmStopNow() {}
 void npwmHoldEnd() {}
 #endif

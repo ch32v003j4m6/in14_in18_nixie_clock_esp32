@@ -122,6 +122,7 @@ void prepareDisplayTarget(byte targetDisplay)
       bool want = effects == 4 && displayState == MODE_TIME && display == 0 && timeon &&
                   !clean_active && !offtime_active && !mydata.ap_mode;
       banimWanted = want;
+      if (want) banimFastStop = false;
       if (want && !npwmActive) {
         npwmActive = true;
         xTaskNotifyGive(npwmTaskHandle);

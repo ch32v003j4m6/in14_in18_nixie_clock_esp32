@@ -42,6 +42,50 @@ void setLedDefaults()
 bool sortBrightLevels() { return sortLevels(mydata.bright_lux, mydata.bright_pct, mydata.bright_levels, bright_level); }
 bool sortLedLevels() { return sortLevels(mydata.led_lux, mydata.led_pct, mydata.led_levels, led_level); }
 
+portMUX_TYPE brightMux = portMUX_INITIALIZER_UNLOCKED;
+
+// Целевая яркость индикаторов, % (без плавного перехода). anim — работает анимация яркости ламп:
+// при выключенной «Яркости по датчику» анимация идёт с ручной яркостью, остальное — по датчику.
+byte brightTargetPct(bool anim)
+{
+  bool sensor = mydata.bright_auto && veml_ok;
+#if !(defined(IV_13) || defined(IV_20))
+  if (anim && !mydata.anim_sensor) sensor = false;
+#endif
+  if (clean_active) return 100;                       // тренировка катодов — полная яркость
+  if (bright_preview) return bright_preview_pct;      // предпросмотр при настройке
+  if (sensor) return mydata.bright_pct[bright_level];
+  return mydata.bright_manual;
+}
+
+// Записать bright_duty в аппаратный ШИМ (вызывать под brightMux)
+void brightWrite()
+{
+#if !(defined(IV_13) || defined(IV_20))
+  extern volatile uint16_t npwmHoldScale;   // nixie_driver.h: удержание на время записи во флеш
+  ledcWrite(PWM_CHANNEL, nixiePwmValue(((uint32_t)bright_duty * npwmHoldScale) >> 15));
+#else
+  ledcWrite(PWM_CHANNEL, nixiePwmValue(bright_duty));
+#endif
+}
+
+// Сразу (без плавного перехода) выставить яркость pct; возвращает прежнюю и новую (для компенсации
+// программным ШИМ ламп — nixie_driver.h). false — яркость ещё не задана или уже такая.
+bool brightJump(byte pct, int& from, int& to)
+{
+  bool ok = false;
+  portENTER_CRITICAL(&brightMux);
+  from = bright_duty;
+  to = lum16(pct) >> 4;
+  if (from > 0 && to > 0 && from != to && !offtime_active) {
+    bright_duty = to;
+    brightWrite();
+    ok = true;
+  }
+  portEXIT_CRITICAL(&brightMux);
+  return ok;
+}
+
 // Вызывается каждые 100 мс из loop2. Освещённость обновляет vemlTask.
 void AutoBrightness()
 {
@@ -63,25 +107,19 @@ void AutoBrightness()
     return;
   }
   bool sensor = mydata.bright_auto && veml_ok;
-#if !(defined(IV_13) || defined(IV_20))
-  extern volatile bool banimWanted;   // nixie_driver.h
-  if (banimWanted && !mydata.anim_sensor) sensor = false;   // анимация яркости без датчика — ручная яркость
-#endif
   if (sensor) bright_level = selectLevel(vemllux, mydata.bright_lux, mydata.bright_levels, bright_level, mydata.bright_hyst);
   if (bright_preview && now - bright_preview_start > 3000) bright_preview = false;
-  byte pct;
-  if (clean_active) pct = 100;                                           // тренировка катодов — полная яркость
-  else if (bright_preview) pct = bright_preview_pct;                     // предпросмотр при настройке
-  else if (sensor) pct = mydata.bright_pct[bright_level];
-  else pct = mydata.bright_manual;
-  bright_target_pct = pct;
-  bright_duty = fadeTo(bright_duty, lum16(pct) >> 4);   // шкала по ощущению, ШИМ 12 бит (clock_logic.h)
 #if !(defined(IV_13) || defined(IV_20))
-  extern volatile uint16_t npwmHoldScale;   // nixie_driver.h: удержание на время записи во флеш
-  ledcWrite(PWM_CHANNEL, nixiePwmValue(((uint32_t)bright_duty * npwmHoldScale) >> 15));
+  extern volatile bool banimWanted;   // nixie_driver.h
+  byte pct = brightTargetPct(banimWanted);
 #else
-  ledcWrite(PWM_CHANNEL, nixiePwmValue(bright_duty));
+  byte pct = brightTargetPct(false);
 #endif
+  bright_target_pct = pct;
+  portENTER_CRITICAL(&brightMux);   // bright_duty меняет и задача ШИМ ламп (brightJump)
+  bright_duty = fadeTo(bright_duty, lum16(pct) >> 4);   // шкала по ощущению, ШИМ 12 бит (clock_logic.h)
+  brightWrite();
+  portEXIT_CRITICAL(&brightMux);
 }
 
 void startBrightPreview(byte pct)
