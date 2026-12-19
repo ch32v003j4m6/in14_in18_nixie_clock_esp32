@@ -102,9 +102,9 @@ static inline void fadeToBlackBy(CRGB *leds, int n, uint8_t amount) {
 
 static rmt_channel_t rmt_ch = RMT_CHANNEL_0;
 static bool rmt_inited = false;
-static uint8_t gBrightness = 255;
+static uint16_t gBrightness = 65535;   // общая яркость 0..65535 (ledLum16)
 
-static inline void ws2812_set_brightness(uint8_t b) { gBrightness = b; }
+static inline void ws2812_set_brightness(uint16_t b) { gBrightness = b; }
 
 static inline void ws2812_show(CRGB *leds, int count, int pin) {
   if (count > 6) count = 6;
@@ -127,9 +127,9 @@ static inline void ws2812_show(CRGB *leds, int count, int pin) {
   static rmt_item32_t buf[6 * 24]; // max 6 LEDs
   int idx = 0;
   for (int i = 0; i < count; i++) {
-    uint8_t r = ((uint16_t)leds[i].r * gBrightness) >> 8;
-    uint8_t g = ((uint16_t)leds[i].g * gBrightness) >> 8;
-    uint8_t b = ((uint16_t)leds[i].b * gBrightness) >> 8;
+    uint8_t r = ((uint32_t)leds[i].r * gBrightness + 32768) >> 16;
+    uint8_t g = ((uint32_t)leds[i].g * gBrightness + 32768) >> 16;
+    uint8_t b = ((uint32_t)leds[i].b * gBrightness + 32768) >> 16;
     uint32_t pixel = ((uint32_t)g << 16) | ((uint32_t)r << 8) | b;
     for (int bit = 23; bit >= 0; bit--) {
       if (pixel & (1UL << bit)) {

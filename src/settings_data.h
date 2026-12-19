@@ -3,7 +3,7 @@
 
 #define BRIGHT_MAX_LEVELS 8   // максимум уровней яркости индикаторов
 #define NAROD_MAX 8           // максимум датчиков narodmon с одного прибора
-#define CFG_VER 4             // версия миграции настроек (поле cfg_ver)
+#define CFG_VER 5             // версия миграции настроек (поле cfg_ver)
 
 #define ALARM_MAX 6
 struct AlarmCfg {

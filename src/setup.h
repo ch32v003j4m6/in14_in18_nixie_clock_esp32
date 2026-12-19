@@ -158,7 +158,7 @@ memset(log_entries, 0, sizeof(log_entries));
   if (mydata.ws2812_br_ranges > 6) mydata.ws2812_br_ranges = 6;
   // яркость индикаторов — уровни mydata.bright_* (см. migrateSettings), прежние nixie_* больше не используются
 
-  ws2812_set_brightness(mydata.ws2812_enable ? pctToBright(mydata.led_manual) : 0);
+  ws2812_set_brightness(mydata.ws2812_enable ? ledLum16(mydata.led_manual) : 0);
 
   ledcSetup(PWM_CHANNEL, PWM_FREQ, PWM_RESOLUTION);
   ledcAttachPin(LED_OUTPUT_PIN, PWM_CHANNEL);

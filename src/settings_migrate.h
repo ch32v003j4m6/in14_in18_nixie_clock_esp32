@@ -94,15 +94,18 @@ void migrateV1();
 void migrateV2();
 void migrateV3();
 void migrateV4();
+void migrateV5();
 
 // Миграция старых настроек этой прошивки (новые поля в конце структуры пришли нулями)
 bool migrateSettings()
 {
   if (mydata.cfg_ver >= CFG_VER) return false;
+  byte from = mydata.cfg_ver;
   if (mydata.cfg_ver < 1) migrateV1();
   if (mydata.cfg_ver < 2) migrateV2();
   if (mydata.cfg_ver < 3) migrateV3();
   if (mydata.cfg_ver < 4) migrateV4();
+  if (from >= 2 && from < 5) migrateV5();   // v2 и уровни по умолчанию уже дают новую шкалу
   mydata.cfg_ver = CFG_VER;
   log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d, alarms=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels, mydata.alarm_count);
   return true;
@@ -128,6 +131,15 @@ void migrateV4()
   mydata.buzzer_volume = volumeOldToNew(mydata.buzzer_volume);
   for (byte i = 0; i < mydata.alarm_count && i < ALARM_MAX; i++)
     mydata.alarms[i].volume = volumeOldToNew(mydata.alarms[i].volume);
+}
+
+// v5: яркость подсветки по ощущению (ledLum16 в clock_logic.h) вместо доли мощности — пересчёт,
+// чтобы подсветка светила как раньше (таблица LED_OLD_TO_NEW)
+void migrateV5()
+{
+  mydata.led_manual = ledOldToNew(mydata.led_manual);
+  for (byte i = 0; i < mydata.led_levels && i < BRIGHT_MAX_LEVELS; i++)
+    mydata.led_pct[i] = ledOldToNew(mydata.led_pct[i]);
 }
 
 // v3: несколько будильников — прежний единственный становится первым
@@ -163,9 +175,9 @@ void migrateV2()
     mydata.led_hyst = 10;
     for (byte i = 0; i < cnt; i++) {
       mydata.led_lux[i] = constrain(lux[i], 0, 65535);
-      mydata.led_pct[i] = (val[i] * 100 + 127) / 255;
+      mydata.led_pct[i] = ledOldToNew((val[i] * 100 + 127) / 255);
     }
-    mydata.led_manual = mydata.ws2812_brightness ? (mydata.ws2812_brightness * 100 + 127) / 255 : 40;
+    mydata.led_manual = ledOldToNew(mydata.ws2812_brightness ? (mydata.ws2812_brightness * 100 + 127) / 255 : 40);
     sortLedLevels();
   } else {
     setLedDefaults();

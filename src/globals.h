@@ -289,7 +289,7 @@ byte bright_preview_pct = 0;
 // Яркость подсветки WS2812: то же самое для mydata.led_*
 byte led_level = 0;
 byte led_target_pct = 100;
-int led_bright = -1;              // текущая яркость 0..255, -1 — ещё не задана
+int led_bright = -1;              // текущая яркость 0..65535 (ledLum16), -1 — ещё не задана
 bool led_preview = false;
 uint32_t led_preview_start = 0;
 byte led_preview_pct = 0;

@@ -86,6 +86,31 @@ void test_levels() {
   TEST_ASSERT_EQUAL_INT(99, fadeTo(100, 98));
 }
 
+void test_led_lum() {
+  TEST_ASSERT_EQUAL_UINT16(0, ledLum16(0));
+  TEST_ASSERT_EQUAL_UINT16(65535, ledLum16(100));
+  TEST_ASSERT_EQUAL_UINT16(65535, ledLum16(150));
+  TEST_ASSERT_TRUE(ledLum16(1) > 0);
+  for (int p = 1; p <= 100; p++) {
+    TEST_ASSERT_TRUE(ledLum16(p) > ledLum16(p - 1));
+    // таблица = формула CIE: L* = 4 + 0.96·p
+    double L = 4 + 0.96 * p;
+    double Y = L > 8 ? pow((L + 16) / 116, 3) : L / 903.3;
+    TEST_ASSERT_INT_WITHIN(1, (int)(Y * 65535 + 0.5), ledLum16(p));
+  }
+  TEST_ASSERT_INT_WITHIN(700, 13107, ledLum16(50));   // середина шкалы ~ 20 % мощности
+  // пересчёт: прежние % (доля мощности) -> новые светят так же (с точностью шага шкалы)
+  TEST_ASSERT_EQUAL_UINT8(0, ledOldToNew(0));
+  TEST_ASSERT_EQUAL_UINT8(100, ledOldToNew(100));
+  for (int v = 1; v <= 100; v++) {
+    TEST_ASSERT_TRUE(ledOldToNew(v) >= ledOldToNew(v - 1));
+    double want = v / 100.0 * 65535;
+    byte n = ledOldToNew(v);
+    double lo = n > 1 ? ledLum16(n - 1) : 0, hi = n < 100 ? ledLum16(n + 1) : 65535;
+    TEST_ASSERT_TRUE(want >= lo && want <= hi);
+  }
+}
+
 void test_volume() {
   TEST_ASSERT_EQUAL_UINT16(0, buzzerDuty(0));
   TEST_ASSERT_EQUAL_UINT16(2048, buzzerDuty(100));   // 50 % скважности — максимум
@@ -109,6 +134,7 @@ int main(int, char**) {
   RUN_TEST(test_weekday);
   RUN_TEST(test_time_in_range);
   RUN_TEST(test_levels);
+  RUN_TEST(test_led_lum);
   RUN_TEST(test_volume);
   return UNITY_END();
 }

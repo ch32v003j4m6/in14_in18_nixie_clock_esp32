@@ -24,14 +24,14 @@ void setLedDefaults()
 {
   static const uint16_t lux[num_ranges] = {0, 15, 50, 100, 300, 700};
   static const byte val[num_ranges] = {10, 30, 60, 100, 150, 200};
-  mydata.led_manual = 40;
+  mydata.led_manual = ledOldToNew(40);   // пороги и яркость прежней линейной таблицы — в новой шкале
   mydata.led_levels = num_ranges;
   mydata.led_hyst = 10;
   memset(mydata.led_lux, 0, sizeof(mydata.led_lux));
   memset(mydata.led_pct, 0, sizeof(mydata.led_pct));
   for (byte i = 0; i < num_ranges; i++) {
     mydata.led_lux[i] = lux[i];
-    mydata.led_pct[i] = (val[i] * 100 + 127) / 255;
+    mydata.led_pct[i] = ledOldToNew((val[i] * 100 + 127) / 255);
   }
 }
 
@@ -55,7 +55,7 @@ void AutoBrightness()
   else if (ledSensor) lp = mydata.led_pct[led_level];
   else lp = mydata.led_manual;
   led_target_pct = lp;
-  led_bright = fadeTo(led_bright, pctToBright(lp));
+  led_bright = fadeTo(led_bright, ledLum16(lp));   // шкала по ощущению (clock_logic.h)
 
   // индикаторы
   if (offtime_active) {        // ночное отключение: ШИМ гасит loop1/loop2, после него — заново
