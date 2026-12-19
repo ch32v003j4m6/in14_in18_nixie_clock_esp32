@@ -220,7 +220,9 @@ bool clickClamp(const char* name, T& v, long lo, long hi) {
 void build() {
   GP.BUILD_BEGIN(500);
   GP.THEME(GP_DARK);
-GP.TAG_RAW(F("style"), F("label,input,select,button{font-size:16px!important;}.thinText{font-size:16px!important;}"));
+// .spinBtn: у кнопок «−»/«+» спиннера браузер добавляет свои отступы, и в узкой кнопке знак уезжает вбок
+GP.TAG_RAW(F("style"), F("label,input,select,button{font-size:16px!important;}.thinText{font-size:16px!important;}"
+  ".spinBtn{padding:0!important;text-align:center!important;font-family:Arial,Helvetica,sans-serif!important;font-size:24px!important;line-height:1!important;}"));
 GP.THEME(GP_DARK);
   GP.TITLE(DEVICE_NAME[mydata.lng]);
   GP.PAGE_TITLE(PAGE_TITLE[mydata.lng]);
