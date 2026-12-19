@@ -38,6 +38,13 @@ byte alarm_play_melody = 0, alarm_play_volume = 100, alarm_play_duration = 30;  
 byte alarm_trig_h = 255, alarm_trig_m = 255;   // минута срабатывания (чтобы не запустить повторно в ту же минуту)
 volatile byte buzzer_test_cmd = 0;  // проверка сигнала зуммера: 1 — старт, 2 — стоп (выполняет loop2)
 volatile bool buzzer_testing = false;
+// тренировка катодов (cathode_clean.h): идёт сейчас, шаг перебора цифр, команда из веб-интерфейса
+#if defined(IN_14) || defined(IN_18)
+#define CATHODE_CLEAN 1
+#endif
+volatile bool clean_active = false;
+uint32_t clean_step = 0;
+volatile byte clean_cmd = 0;        // 1 — запустить сейчас, 2 — остановить (выполняет loop1)
 uint32_t buzzer_test_start = 0;
 uint16_t alarm_note_idx = 0;
 volatile unsigned long alarm_start_ms = 0;

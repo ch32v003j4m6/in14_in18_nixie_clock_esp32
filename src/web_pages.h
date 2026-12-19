@@ -15,7 +15,11 @@ GP.THEME(GP_DARK);
   GP.TITLE(DEVICE_NAME[mydata.lng]);
   GP.PAGE_TITLE(PAGE_TITLE[mydata.lng]);
   GP.HR();
-  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct,altst,bztst");
+  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct,altst,bztst"
+#ifdef CATHODE_CLEAN
+            ",cctst"
+#endif
+  );
   if (!curReqAuth) {
     GP.BLOCK_THIN_BEGIN();
     GP.FORM_BEGIN("/login");
@@ -316,6 +320,27 @@ M_BOX(GP_LEFT, gpLabel(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, gpSw
     M_BOX(GP_LEFT, gpLabel(OFFTIME_END[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("offtime_end_h", mydata.offtime_end_h, 0, 23, 1, 0, GP_BLUE, "50px", 0); gpLabel(":"); gpSpinner("offtime_end_m", mydata.offtime_end_m, 0, 59, 1, 0, GP_BLUE, "50px", 0);););
     GP.HR();
     GP.BLOCK_END();
+
+#ifdef CATHODE_CLEAN
+    GP.BLOCK_THIN_BEGIN();
+    M_BOX(GP_CENTER, gpLabel(CLEAN_LABEL[mydata.lng]););
+    GP.HR();
+    M_BOX(GP_CENTER, GP.LABEL(CLEAN_NOTE[mydata.lng], "", GP_DEFAULT, 13, 0, 1););
+    M_BOX(GP_LEFT, gpLabel(REBOOT_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("clean_enable", mydata.clean_enable, GP_BLUE);););
+    GP.BREAK();
+    M_BOX(GP_LEFT, gpLabel(CLEAN_TIME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("clean_hour", mydata.clean_hour, 0, 23, 1, 0, GP_BLUE, "50px", 0); gpLabel(":"); gpSpinner("clean_min", mydata.clean_minute, 0, 59, 1, 0, GP_BLUE, "50px", 0);););
+    GP.BREAK();
+    M_BOX(GP_LEFT, gpLabel(CLEAN_MINUTES[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("clean_minutes", mydata.clean_minutes, 1, 60, 1, 0, GP_BLUE, "50px", 0);););
+    GP.BREAK();
+    M_BOX(GP_LEFT, gpLabel(ALARM_TEST[mydata.lng]);
+      M_BOX(GP_RIGHT, {
+        bool on = clean_active || clean_cmd == 1;
+        gpButtonMini("clean_test", on ? ALARM_TEST_STOP[mydata.lng] : ALARM_TEST_START[mydata.lng], "", on ? GP_RED : GP_GREEN, "80px");
+      });
+    );
+    GP.SEND(F("<input type='hidden' name='_eval' id='cctst'>\n"));
+    GP.BLOCK_END();
+#endif
 
   GP.BLOCK_THIN_BEGIN();
   M_BOX(GP_CENTER, gpLabel(WS2812_LABEL[mydata.lng]););

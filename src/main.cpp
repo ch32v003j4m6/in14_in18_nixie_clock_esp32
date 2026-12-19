@@ -34,6 +34,7 @@
 
 // эффекты смены цифр, основной цикл и запуск
 #include <effects.h>
+#include <cathode_clean.h>
 #include <loop1.h>
 #include <settings_migrate.h>
 #include <setup.h>

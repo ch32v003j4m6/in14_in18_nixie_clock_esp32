@@ -115,9 +115,12 @@ void prepareDisplayTarget(byte targetDisplay)
       if (alarm_state == ALARM_PLAYING) alarm_state = ALARM_DONE;
     }
 
+#ifdef CATHODE_CLEAN
+    cathodeCleanTick(now_ms);   // тренировка катодов: по расписанию или из веб-интерфейса
+#endif
     // расписания — только по настоящему времени: до синхронизации часы идут от 23:22
     bool was_offtime = offtime_active;
-    offtime_active = mydata.offtime_enable && time_synced && time_in_range(hour, minute, mydata.offtime_start_h, mydata.offtime_start_m, mydata.offtime_end_h, mydata.offtime_end_m);
+    offtime_active = !clean_active && mydata.offtime_enable && time_synced && time_in_range(hour, minute, mydata.offtime_start_h, mydata.offtime_start_m, mydata.offtime_end_h, mydata.offtime_end_m);
     if (offtime_active) {
       ledcWrite(PWM_CHANNEL, nixiePwmValue(0));
       if (!was_offtime) {
@@ -140,7 +143,7 @@ void prepareDisplayTarget(byte targetDisplay)
 
   byte slots = getConfiguredSlotCount();
 
-  if (!offtime_active && mydata.autoshow_switch && slots > 0 && displayState == MODE_TIME && display == 0 &&
+  if (!offtime_active && !clean_active && mydata.autoshow_switch && slots > 0 && displayState == MODE_TIME && display == 0 &&
       off_effects == 0 && on_effects == 0 && !SwitchDisplayTimer.isRunning()) {
     startHoldTimerForCurrentDisplay();
   }
@@ -156,7 +159,7 @@ void prepareDisplayTarget(byte targetDisplay)
     }
   }
 
-  if (!offtime_active && mydata.autoshow_switch && SwitchDisplayTimer.isReady()) {
+  if (!offtime_active && !clean_active && mydata.autoshow_switch && SwitchDisplayTimer.isReady()) {
     uint32_t elapsed = (millis() - modeHoldStarted) / 1000UL;
     log_add('S', "HOLD_TIMER_READY st=%s disp=%d slots=%d elapsed=%lu off=%d on=%d C=%d",
             modeStateName(displayState), display, slots, (unsigned long)elapsed, off_effects, on_effects, Counter);
@@ -185,7 +188,9 @@ void prepareDisplayTarget(byte targetDisplay)
     }
   }
 
-  if (!offtime_active) {
+  if (clean_active) {
+    UpdateDisplay();   // цифры и символы выставил cathodeCleanTick
+  } else if (!offtime_active) {
   static int lastCrossFadeSecond = -1;
   if (displayState == MODE_TIME && display == 0 && timeon) {
     if (mydata.seconds_switch) {

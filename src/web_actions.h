@@ -185,6 +185,13 @@ void action(GyverPortal& ui) {
   clickClamp("offtime_start_m", mydata.offtime_start_m, 0, 59);
   clickClamp("offtime_end_h", mydata.offtime_end_h, 0, 23);
   clickClamp("offtime_end_m", mydata.offtime_end_m, 0, 59);
+#ifdef CATHODE_CLEAN
+  if (ui.clickInt("clean_enable", mydata.clean_enable));
+  clickClamp("clean_hour", mydata.clean_hour, 0, 23);
+  clickClamp("clean_min", mydata.clean_minute, 0, 59);
+  clickClamp("clean_minutes", mydata.clean_minutes, 1, 60);
+  if (ui.click("clean_test")) clean_cmd = (clean_active || clean_cmd == 1) ? 2 : 1;
+#endif
   //******** Будильники ********
   for (byte i = 0; i < mydata.alarm_count && i < ALARM_MAX; i++) {
     AlarmCfg& a = mydata.alarms[i];
@@ -279,5 +286,8 @@ void action(GyverPortal& ui) {
       ui.answer(js.length() ? js : String(";"));
     }
     if (ui.update("bztst")) ui.answer(testButtonJs("buzzer_test", buzzer_testing || buzzer_test_cmd == 1));
+#ifdef CATHODE_CLEAN
+    if (ui.update("cctst")) ui.answer(testButtonJs("clean_test", clean_active || clean_cmd == 1));
+#endif
   }
 }

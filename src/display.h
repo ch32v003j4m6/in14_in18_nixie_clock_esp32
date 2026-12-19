@@ -214,6 +214,9 @@ void UpdateDisplay()
       // Serial.println(dmoove);
     }
     bufer[buferDot[dmoove]] |= (1 << DotMooveBufer[dmoove]);
+  } else if (clean_active) {
+    byte k = clean_step % 12;   // тренировка катодов: точки тоже по очереди
+    bufer[buferDot[k]] |= (1 << DotMooveBufer[k]);
   }
   hv5222_3 |= (bufer[5] << 20);
   hv5222_2 |= (bufer[2] << 26) | (bufer[3] << 14) | bufer[4];

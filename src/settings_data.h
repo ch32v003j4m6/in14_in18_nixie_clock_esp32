@@ -3,7 +3,7 @@
 
 #define BRIGHT_MAX_LEVELS 8   // максимум уровней яркости индикаторов
 #define NAROD_MAX 8           // максимум датчиков narodmon с одного прибора
-#define CFG_VER 6             // версия миграции настроек (поле cfg_ver)
+#define CFG_VER 7             // версия миграции настроек (поле cfg_ver)
 
 #define ALARM_MAX 6
 struct AlarmCfg {
@@ -94,6 +94,10 @@ struct Data {
   // несколько будильников (cfg_ver 3); прежние alarm_* выше нужны только для миграции
   byte alarm_count;                         // сколько будильников создано (0..ALARM_MAX)
   AlarmCfg alarms[ALARM_MAX];
+  // тренировка катодов газоразрядных ламп раз в сутки (cfg_ver 7, cathode_clean.h)
+  byte clean_enable;                        // 1 — включена
+  byte clean_hour, clean_minute;            // время запуска
+  byte clean_minutes;                       // длительность, мин (1..60)
 };
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));

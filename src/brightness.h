@@ -66,7 +66,8 @@ void AutoBrightness()
   if (sensor) bright_level = selectLevel(vemllux, mydata.bright_lux, mydata.bright_levels, bright_level, mydata.bright_hyst);
   if (bright_preview && now - bright_preview_start > 3000) bright_preview = false;
   byte pct;
-  if (bright_preview) pct = bright_preview_pct;                          // предпросмотр при настройке
+  if (clean_active) pct = 100;                                           // тренировка катодов — полная яркость
+  else if (bright_preview) pct = bright_preview_pct;                     // предпросмотр при настройке
   else if (sensor) pct = mydata.bright_pct[bright_level];
   else pct = mydata.bright_manual;
   bright_target_pct = pct;
