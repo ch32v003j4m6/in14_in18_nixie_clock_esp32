@@ -588,23 +588,14 @@ void RunDots()
   if (dmoove < first || dmoove > last) dmoove = dmooveright ? first : last;
 
   switch (dots_anim_cur) {
-    case 0:
-      if (DotTimer.isReady()) {
-        if (dmooveright) dmoove++;
-        if (dmooveleft) dmoove--;
-        if (dmoove >= last) {
-          dmoove = last;
-          dmooveleft = true;
-          dmooveright = false;
-        }
-        if (dmoove <= first) {
-          dmoove = first;
-          dmooveleft = false;
-          dmooveright = true;
-        }
-      }
-      setTubeDot(dmoove);
+    case 0: {
+      // бегущая: раз в секунду на соседнюю лампу, туда и обратно (как и другие анимации — по секундам).
+      // Период 2*(n-1) с — 10 с для 6 ламп, 6 с для 4 — делит минуту, поэтому через 59→0 без скачка
+      byte moves = last - first;
+      byte k = second % (2 * moves);
+      setTubeDot(k < moves ? first + k : last - (k - moves));
       break;
+    }
     case 1:
       if (second & 0x01) {
         setTubeDot(2);
