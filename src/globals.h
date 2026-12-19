@@ -201,7 +201,13 @@ int32_t DotMooveBufer[12] = {6, 5, 6, 5, 6, 5, 6, 5, 6, 5, 6, 5};
 boolean flipIndics[6];
 
 byte display = 0;
-byte effects = 2;               // эффект смены цифр: 0 — обычный, 1 — перебор, 2 — кроссфейд, 3 — затухание
+byte effects = 2;               // эффект цифр: 0 — обычный, 1 — перебор, 2 — кроссфейд, 3 — затухание, 4 — волна (IN)
+// число эффектов цифр (effects); «Волна» — только у газоразрядных ламп (nixie_driver.h)
+#if defined(IV_13) || defined(IV_20)
+#define DIGIT_EFFECTS 4
+#else
+#define DIGIT_EFFECTS 5
+#endif
 uint32_t dispSpiHz = 100000;    // частота SPI индикаторов; на время эффекта «затухание» — выше (effects.h)
 byte off_effects = 0;
 byte on_effects = 0;
@@ -354,10 +360,12 @@ bool owm_valid = false;               // погода хотя бы раз по�
 volatile bool owm_request = false;    // запросить погоду в networkTask (кнопка в настройках)
 byte dots_anim_cur = 0;               // текущая анимация точек IV и IN-14 (при «случайной» — меняется, настройку не трогает)
 // число вариантов анимации точек (mydata.iv13_dots_anim): у IN-14 — две точки в каждой лампе, вариантов больше
+// последний вариант — «случайная»: раз в минуту одна из первых трёх (бегущая, две точки / разделители, попеременно)
 #ifdef IN_14
-#define DOTS_ANIM_COUNT 4
+#define DOTS_ANIM_COUNT 5
 #else
-#define DOTS_ANIM_COUNT 3
+#define DOTS_ANIM_COUNT 4
 #endif
+#define DOTS_ANIM_RANDOM (DOTS_ANIM_COUNT - 1)
 int usdRubRate;
 bool ap_show_scroll = false;

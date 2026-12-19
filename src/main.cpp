@@ -16,6 +16,7 @@
 #include <ota.h>
 #include <brightness.h>
 #include <hw_timers.h>
+#include <nixie_driver.h>
 #include <display.h>
 
 // задачи FreeRTOS и звук

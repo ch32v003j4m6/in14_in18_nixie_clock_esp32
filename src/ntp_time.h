@@ -15,7 +15,7 @@ void tzString(char* out, int n) { tzPosix(mydata.tz_idx, out, n); }
 
 // (Пере)запуск SNTP с текущими настройками: сервер, часовой пояс, интервал. Первый запрос — сразу.
 // Вызывается только из networkTask.
-void sntpApply()
+void sntpApply(bool quiet = false)
 {
   char tz[48];
   tzString(tz, sizeof(tz));
@@ -29,7 +29,7 @@ void sntpApply()
   sntp_set_sync_interval((uint32_t)(mydata.ntp_sync_enable ? mydata.ntp_sync_interval : 1440) * 60000UL);
   sntp_set_time_sync_notification_cb(sntpSyncCb);
   sntp_init();
-  log_add('I', "SNTP start server=%s tz=%s interval=%d min", sntp_server, tz, mydata.ntp_sync_enable ? mydata.ntp_sync_interval : 1440);
+  if (!quiet) log_add('I', "SNTP start server=%s tz=%s interval=%d min", sntp_server, tz, mydata.ntp_sync_enable ? mydata.ntp_sync_interval : 1440);
 }
 
 // Смена даты в полночь (между синхронизациями NTP дату больше никто не обновляет)

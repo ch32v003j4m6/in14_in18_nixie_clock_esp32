@@ -135,6 +135,7 @@ bool clickClamp(const char* name, T& v, long lo, long hi) {
 }
 
 void alarmDefaults(AlarmCfg& a);   // settings_migrate.h
+void waveDefaults();               // settings_migrate.h
 
 // JS для живого обновления кнопки «Старт / Стоп» (через скрытый _eval в GP.UPDATE)
 String testButtonJs(const char* id, bool playing) {

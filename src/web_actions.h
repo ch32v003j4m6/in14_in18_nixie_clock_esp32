@@ -143,7 +143,15 @@ void action(GyverPortal& ui) {
     int p = levelActions("bl", "bp", "brm", "br_add", mydata.bright_lux, mydata.bright_pct, mydata.bright_levels, bright_level);
     if (p >= 0) startBrightPreview(p);   // 3 с показать выбранную яркость
   }
-  clickClamp("anim_change", mydata.anim_change, 0, 4);
+  clickClamp("anim_change", mydata.anim_change, 0, DIGIT_EFFECTS);
+#ifdef NIXIE_PWM
+  clickClamp("wave_min", mydata.wave_min, 0, WAVE_MIN_LIMIT);
+  clickClamp("wave_attack", mydata.wave_attack, WAVE_ATTACK_LIM_LO, WAVE_ATTACK_LIM_HI);
+  clickClamp("wave_decay", mydata.wave_decay, WAVE_DECAY_LIM_LO, WAVE_DECAY_LIM_HI);
+  clickClamp("wave_step", mydata.wave_step, WAVE_STEP_LIM_LO, WAVE_STEP_LIM_HI);
+  clickClamp("wave_dir", mydata.wave_dir, 0, 2);
+  if (ui.click("wave_def")) waveDefaults();
+#endif
   if (ui.clickInt("anim_by_mode", mydata.anim_by_mode));
   clickClamp("anim_time_mode", mydata.anim_time_mode, 0, 19);
   clickClamp("anim_data_mode", mydata.anim_data_mode, 0, 19);
@@ -151,7 +159,6 @@ void action(GyverPortal& ui) {
   clickClamp("animdots", mydata.animdots, 0, 12);
 #if defined(IV_13) || defined(IV_20) || defined(IN_14)
   clickClamp("iv13_dots_anim", mydata.iv13_dots_anim, 0, DOTS_ANIM_COUNT - 1);
-  if (ui.clickInt("dots_switch", mydata.dots_switch));
 #endif
     clickClamp("autoshow_sec", mydata.autoshow_min, 5, 255);
     for (byte i = 0; i < mydata.autoshow_slots; i++) {

@@ -1,6 +1,14 @@
 // Индикаторы: драйверы HV5522 / HV5222, символы IV-13 / IV-20, анимации точек, вывод цифр
 // Часть сборки одним файлом: подключается из main.cpp в указанном там порядке.
 
+// Текущая анимация точек: выбранная в настройках, а при «случайной» — одна из первых трёх, раз в минуту
+// (сохранённую настройку не трогает)
+void dotsAnimUpdate()
+{
+  if (mydata.iv13_dots_anim != DOTS_ANIM_RANDOM) dots_anim_cur = mydata.iv13_dots_anim;
+  else if (dots_anim_cur > 2 || DotRandomTimer.isReady()) dots_anim_cur = random(0, 3);
+}
+
 #if defined(IV_13) || defined(IV_20)
 uint16_t getCharCode(char symb)
 {
@@ -115,9 +123,7 @@ void setTubeDot(byte tube)
 
 void RunDots()
 {
-  // «случайная» анимация меняет только текущую, сохранённую настройку не трогает
-  if (!mydata.dots_switch) dots_anim_cur = mydata.iv13_dots_anim;
-  else if (DotRandomTimer.isReady()) dots_anim_cur = random(0, 3);
+  dotsAnimUpdate();
   if (display != 0 || !timeon) return;
 
   byte first = mydata.seconds_switch ? 0 : 1;
@@ -160,10 +166,7 @@ void in14SetDot(byte pos)
 void in14Dots()
 {
   static const byte SEP1 = 4, SEP2 = 7;   // крайние точки минутных ламп: левая у 3-й, правая у 4-й
-  if (!mydata.dots_switch) dots_anim_cur = mydata.iv13_dots_anim;
-  else if (DotRandomTimer.isReady()) {
-    dots_anim_cur = random(0, 3);   // «случайная» — без варианта «без точек»
-  }
+  dotsAnimUpdate();
   switch (dots_anim_cur) {
     case 0:
       // направление задаёт loop1 в начале каждой секунды (dmooveright / dmooveleft), шаг — DotTimer
@@ -206,8 +209,6 @@ void UpdateDisplay()
   CS_OFF_HSPI;
   return;
 #else
-  uint32_t hv5222_1 = 0, hv5222_2 = 0, hv5222_3 = 0;
-
   bufer[5] = masshv5522[Nixie[5]];
   bufer[4] = masshv5522[Nixie[4]];
   bufer[3] = masshv5522[Nixie[3]];
@@ -232,37 +233,34 @@ void UpdateDisplay()
     byte k = clean_step % 12;   // тренировка катодов: точки тоже по очереди
     in14SetDot(k);
   }
-  hv5222_3 |= (bufer[5] << 20);
-  hv5222_2 |= (bufer[2] << 26) | (bufer[3] << 14) | bufer[4];
-  hv5222_1 |= (bufer[0] << 20) | (bufer[1] << 8) | (bufer[2] >> 6);
-  if (lamp_celsius_hv31) hv5222_2 |= (1 << 13);//C
-  if (lamp_percent_hv32) hv5222_2 |= (1 << 12);//%
-  if (lamp_dot_hv31) hv5222_1 |= (1 << 6);//-
-  if (lamp_plus_hv32) hv5222_1 |= (1 << 7);//+
 #endif
 
-  hspi->beginTransaction(SPISettings(dispSpiHz, MSBFIRST, SPI_MODE2));
-  CS_OFF_HSPI;
+  // кадр: вклад каждой лампы отдельно (для программного ШИМ «Волны») и символьные лампы
+  uint32_t tw[6][NIXIE_WORDS], ex[NIXIE_WORDS] = {0};
+  for (byte i = 0; i < 6; i++) nixieTubeWords(i, (uint32_t)bufer[i], tw[i]);
+#ifdef IN_14
+  if (lamp_celsius_hv31) ex[1] |= (1UL << 13);   // C
+  if (lamp_percent_hv32) ex[1] |= (1UL << 12);   // %
+  if (lamp_dot_hv31) ex[0] |= (1UL << 6);        // −
+  if (lamp_plus_hv32) ex[0] |= (1UL << 7);       // +
+#else
+  if (lamp_celsius_hv31) ex[1] |= (1UL << 30);
+  if (lamp_percent_hv32) ex[1] |= (1UL << 31);
+  if (lamp_dot_hv31) ex[0] |= (1UL << 30);
+  if (lamp_plus_hv32) ex[0] |= (1UL << 31);
+#endif
+  portENTER_CRITICAL(&npwmMux);
+  memcpy(npwmTube, tw, sizeof(tw));
+  memcpy(npwmExtra, ex, sizeof(ex));
+  portEXIT_CRITICAL(&npwmMux);
+  if (npwmActive) return;   // выводит npwmTask
 
-  #ifdef IN_14
-  hspi->transfer32(hv5222_3);
-  hspi->transfer32(hv5222_2);
-  hspi->transfer32(hv5222_1);
-  #endif
-
-  #ifdef IN_18
-  hv5222_2 = (bufer[3] << 20) | (bufer[4] << 10) | bufer[5];
-  hv5222_1 = (bufer[0] << 20) | (bufer[1] << 10) | bufer[2];
-  if (lamp_celsius_hv31) hv5222_2 |= (1UL << 30);
-  if (lamp_percent_hv32) hv5222_2 |= (1UL << 31);
-  if (lamp_dot_hv31) hv5222_1 |= (1UL << 30);
-  if (lamp_plus_hv32) hv5222_1 |= (1UL << 31);
-  hspi->transfer32(hv5222_2);
-  hspi->transfer32(hv5222_1);
-  #endif
-
-  hspi->endTransaction();
-  CS_ON_HSPI;
+  uint32_t w[NIXIE_WORDS];
+  for (byte j = 0; j < NIXIE_WORDS; j++) {
+    w[j] = ex[j];
+    for (byte i = 0; i < 6; i++) w[j] |= tw[i][j];
+  }
+  nixieWrite(w, dispSpiHz);
 #endif
 }
 

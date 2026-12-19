@@ -3,7 +3,7 @@
 
 void getTemp2(byte i);
 void narodmonUpdate(bool force = false);
-void updateCryptoRates();
+bool updateCryptoRates();
 
 void vemlTask(void* pvParameters) {
   static byte veml_retry_count = 0;
@@ -70,9 +70,13 @@ void ntpService() {
               t.tm_mday, t.tm_mon + 1, t.tm_year % 100, sntp_server);
     }
   }
-  if (started && !time_synced && !warned && millis() - startMs > 30000UL) {
+  // нет ответа 30 с (например, интернет после загрузки появился не сразу): запустить SNTP заново —
+  // сам он после неудачи повторяет запрос всё реже и может ждать минутами
+  if (started && !time_synced && millis() - startMs > 30000UL && WiFi.status() == WL_CONNECTED) {
+    if (!warned) log_add('W', "NTP: no answer for 30 s (server=%s), retrying", sntp_server);
     warned = true;
-    log_add('W', "NTP: no answer for 30 s (server=%s)", sntp_server);
+    startMs = millis();
+    sntpApply(true);
   }
 }
 
@@ -101,8 +105,10 @@ void networkTask(void* pvParameters) {
         narodmonUpdate(force);
       }
 
-      if (online && (firstOnline || CoinUpdateTimer.isReady())) {
-        updateCryptoRates();
+      static uint32_t ratesRetryAt = 0;   // после неудачи — повтор через минуту, а не через 10
+      if (online && (firstOnline || CoinUpdateTimer.isReady() || (ratesRetryAt && (int32_t)(millis() - ratesRetryAt) >= 0))) {
+        ratesRetryAt = 0;
+        if (!updateCryptoRates()) ratesRetryAt = millis() + 60000UL;
       }
       if (online) firstOnline = false;
 

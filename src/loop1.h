@@ -115,6 +115,18 @@ void prepareDisplayTarget(byte targetDisplay)
       if (alarm_state == ALARM_PLAYING) alarm_state = ALARM_DONE;
     }
 
+#ifdef NIXIE_PWM
+    {
+      // «Волна»: только в режиме времени; вход и выход плавные (npwmTask)
+      bool want = effects == 4 && displayState == MODE_TIME && display == 0 && timeon &&
+                  !clean_active && !offtime_active && !mydata.ap_mode;
+      waveWanted = want;
+      if (want && !npwmActive) {
+        npwmActive = true;
+        xTaskNotifyGive(npwmTaskHandle);
+      }
+    }
+#endif
 #ifdef CATHODE_CLEAN
     cathodeCleanTick(now_ms);   // тренировка катодов: по расписанию или из веб-интерфейса
 #endif
@@ -282,6 +294,13 @@ void prepareDisplayTarget(byte targetDisplay)
     for (uint32_t k = 0; k < ticks; k++) calculateTime();   // до синхронизации — от секундного таймера
   }
   if (ticks > 0) {
+#ifdef NIXIE_PWM
+    portENTER_CRITICAL(&npwmMux);   // «Волна» стартует с началом секунды
+    waveSecUs = micros();
+    waveRtlPrev = waveRtl;
+    waveRtl = mydata.wave_dir == 0 ? (second & 0x01) : (mydata.wave_dir == 2);
+    portEXIT_CRITICAL(&npwmMux);
+#endif
 
     if (display == 0 && timeon) {
       if (second % 2 == 0) {
@@ -305,7 +324,7 @@ void prepareDisplayTarget(byte targetDisplay)
     if (rotateCounter >= interval) {
       rotateCounter = 0;
       effects++;
-      if (effects > 3) effects = 0;
+      if (effects >= DIGIT_EFFECTS) effects = 0;
       log_add('D', "EFF cycle: (int=%ds)", effects, interval);
     }
   } else {
@@ -316,6 +335,7 @@ void prepareDisplayTarget(byte targetDisplay)
       case 2: target = 1; break;
       case 3: target = 2; break;
       case 4: target = 3; break;
+      case 5: target = 4; break;
       default: target = effects; break;
     }
     if (target != effects) {

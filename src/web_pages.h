@@ -301,14 +301,24 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
 M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("anim_change", SETTING_ANIM_ARRAY[mydata.lng], mydata.anim_change, 0, 0, 1);););
 GP.BREAK();
 M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_SEC_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("anim_change_sec", mydata.anim_change_sec, 3, 300, 1, 0, GP_BLUE, "60px", 0);););
+#ifdef NIXIE_PWM
+// настройки «Волны» — применяются сразу, без перезагрузки
+GP.HR();
+M_BOX(GP_CENTER, gpLabel(WAVE_LABEL[mydata.lng]););
+M_BOX(GP_LEFT, gpLabel(WAVE_MIN_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_min", mydata.wave_min, 0, WAVE_MIN_LIMIT, 5, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_ATTACK_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_attack", mydata.wave_attack, WAVE_ATTACK_LIM_LO, WAVE_ATTACK_LIM_HI, 5, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_DECAY_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_decay", mydata.wave_decay, WAVE_DECAY_LIM_LO, WAVE_DECAY_LIM_HI, 50, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_STEP_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_step", mydata.wave_step, WAVE_STEP_LIM_LO, WAVE_STEP_LIM_HI, 10, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_DIR_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("wave_dir", WAVE_DIR_ARRAY[mydata.lng], mydata.wave_dir, 0, 0, 0);););
+M_BOX(GP_CENTER, gpButtonMini("wave_def", WAVE_DEFAULTS_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
+GP.HR();
+#endif
 
 GP.BREAK();
 M_BOX(GP_LEFT, gpLabel(DISPLAY_MODE_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("animdots", DISPLAY_MODE_ANIM_ARRAY[mydata.lng], mydata.animdots, 0, 0, 1);););
 #if defined(IV_13) || defined(IV_20) || defined(IN_14)
 GP.BREAK();
 M_BOX(GP_LEFT, gpLabel(DISPLAY_DOTS_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("iv13_dots_anim", DISPLAY_DOTS_ANIM_ARRAY[mydata.lng], mydata.iv13_dots_anim, 0, 0, 1);););
-GP.BREAK();
-M_BOX(GP_LEFT, gpLabel(DISPLAY_DOTS_RANDOM_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("dots_switch", mydata.dots_switch, GP_BLUE);););
 #endif
 GP.HR();
 M_BOX(GP_LEFT, gpLabel(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("seconds_switch", mydata.seconds_switch, GP_BLUE);););

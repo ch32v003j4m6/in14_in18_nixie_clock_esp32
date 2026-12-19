@@ -149,6 +149,59 @@ void test_timezones() {
   TEST_ASSERT_EQUAL_STRING("UTC+0", s);
 }
 
+void test_wave() {
+  const WaveParams p = waveParams(WAVE_MIN_BRIGHTNESS, WAVE_ATTACK_MS, WAVE_DECAY_MS, WAVE_STEP_MS);
+  const uint16_t MINQ = 8192;   // 25 %
+  TEST_ASSERT_EQUAL_UINT16(MINQ, p.minQ15);
+  // интенсивность: 0 до прихода, плавно до 1 за ATTACK, плавно до 0 за DECAY
+  TEST_ASSERT_EQUAL_UINT16(0, waveIntensityQ15(-1, p));
+  TEST_ASSERT_EQUAL_UINT16(0, waveIntensityQ15(0, p));
+  TEST_ASSERT_EQUAL_UINT16(32768, waveIntensityQ15(WAVE_ATTACK_MS * 1000, p));
+  TEST_ASSERT_EQUAL_UINT16(0, waveIntensityQ15((WAVE_ATTACK_MS + WAVE_DECAY_MS) * 1000, p));
+  uint16_t prev = 0;
+  int maxJump = 0;
+  for (int32_t t = 0; t <= (WAVE_ATTACK_MS + WAVE_DECAY_MS) * 1000 + 5000; t += 100) {
+    uint16_t v = waveIntensityQ15(t, p);
+    if (t <= WAVE_ATTACK_MS * 1000) TEST_ASSERT_TRUE(v >= prev);   // разгорание
+    else TEST_ASSERT_TRUE(v <= prev);                              // затухание
+    int j = abs((int)v - (int)prev);
+    if (j > maxJump) maxJump = j;
+    prev = v;
+  }
+  TEST_ASSERT_TRUE(maxJump < 32768 / 90);   // за 0,1 мс — меньше 1/90: без ступенек
+  // формулы: середина разгорания 1 − 0,5³ = 0,875, середина затухания 0,5² = 0,25
+  TEST_ASSERT_INT_WITHIN(40, 28672, waveIntensityQ15(WAVE_ATTACK_MS * 500, p));
+  TEST_ASSERT_INT_WITHIN(40, 8192, waveIntensityQ15(WAVE_ATTACK_MS * 1000 + WAVE_DECAY_MS * 500, p));
+
+  for (int dir = 0; dir < 2; dir++) {
+    for (int32_t t = 0; t < WAVE_INTERVAL_MS * 1000; t += WAVE_UPDATE_MS * 1000)
+      for (int i = 0; i < 6; i++) {
+        uint16_t l = waveTubeLevelQ15(i, t, dir, !dir, p);
+        TEST_ASSERT_TRUE(l >= MINQ && l <= 32768);   // не гаснет полностью
+      }
+    for (int i = 0; i < 6; i++)   // к концу секунды шлейф погас
+      TEST_ASSERT_EQUAL_UINT16(MINQ, waveTubeLevelQ15(i, WAVE_INTERVAL_MS * 1000 - 1, dir, !dir, p));
+  }
+  int32_t peak = WAVE_ATTACK_MS * 1000;
+  TEST_ASSERT_EQUAL_UINT16(32768, waveTubeLevelQ15(0, peak, false, true, p));
+  TEST_ASSERT_EQUAL_UINT16(MINQ, waveTubeLevelQ15(5, peak, false, true, p));
+  TEST_ASSERT_EQUAL_UINT16(32768, waveTubeLevelQ15(5, peak, true, false, p));
+  int32_t p2 = 2 * WAVE_STEP_MS * 1000 + peak;   // шлейф за головой
+  uint16_t l0 = waveTubeLevelQ15(0, p2, false, true, p), l1 = waveTubeLevelQ15(1, p2, false, true, p);
+  TEST_ASSERT_TRUE(l1 > l0 && l0 > MINQ);
+
+  // длинное затухание: шлейф переходит в следующую секунду без скачка
+  const WaveParams lp = waveParams(10, 50, 2000, 100);
+  for (int i = 0; i < 6; i++) {
+    uint16_t end = waveTubeLevelQ15(i, WAVE_INTERVAL_MS * 1000 - 1, false, true, lp);
+    uint16_t start = waveTubeLevelQ15(i, 0, true, false, lp);
+    TEST_ASSERT_INT_WITHIN(100, end, start);
+  }
+  // пределы
+  TEST_ASSERT_EQUAL_UINT16(29491, waveParams(200, 30, 600, 60).minQ15);   // не выше 90 %
+  TEST_ASSERT_EQUAL_UINT16(0, waveParams(0, 30, 600, 60).minQ15);
+}
+
 void test_volume() {
   TEST_ASSERT_EQUAL_UINT16(0, buzzerDuty(0));
   TEST_ASSERT_EQUAL_UINT16(2048, buzzerDuty(100));   // 50 % скважности — максимум
@@ -174,6 +227,7 @@ int main(int, char**) {
   RUN_TEST(test_levels);
   RUN_TEST(test_led_lum);
   RUN_TEST(test_timezones);
+  RUN_TEST(test_wave);
   RUN_TEST(test_volume);
   return UNITY_END();
 }

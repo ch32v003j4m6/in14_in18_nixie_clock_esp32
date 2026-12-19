@@ -3,7 +3,7 @@
 
 #define BRIGHT_MAX_LEVELS 8   // максимум уровней яркости индикаторов
 #define NAROD_MAX 8           // максимум датчиков narodmon с одного прибора
-#define CFG_VER 9             // версия миграции настроек (поле cfg_ver)
+#define CFG_VER 11            // версия миграции настроек (поле cfg_ver)
 
 #define ALARM_MAX 6
 struct AlarmCfg {
@@ -27,7 +27,8 @@ struct Data {
   byte lng;
   byte animdots;
   int GMT;
-  boolean dots_switch, seconds_switch, autoshow_switch, random_autoshow_switch;
+  boolean dots_switch, seconds_switch,   // dots_switch не используется: «случайная» — вариант анимации точек (v10)
+          autoshow_switch, random_autoshow_switch;
   byte nrd_sens[5];
   byte nrd_type_sensor[6];
   byte autoshow_min, autoshow_slots, autoshow_select[6], autoshow_select_sec[7];
@@ -99,6 +100,10 @@ struct Data {
   byte clean_hour, clean_minute;            // время запуска
   byte clean_minutes;                       // длительность, мин (1..60)
   byte tz_idx;                              // часовой пояс (cfg_ver 8): индекс в TZ_POSIX / UTC±N (clock_logic.h)
+  // эффект «Волна» IN-14 / IN-18 (cfg_ver 11, пределы — WAVE_* в clock_logic.h)
+  byte wave_min;                            // яркость фона, % от общей
+  byte wave_dir;                            // 0 — попеременно, 1 — слева направо, 2 — справа налево
+  uint16_t wave_attack, wave_decay, wave_step;   // разгорание, затухание, шаг между лампами, мс
 };
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));

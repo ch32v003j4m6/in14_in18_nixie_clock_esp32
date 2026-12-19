@@ -61,19 +61,30 @@ const char* DATA_TYPE_SENSOR = ",t воздуха,t воды,t почвы,t то
 const char* DISPLAY_SECONDS_SWITCH[] = {"Вкл/выкл секунды", "On/off seconds"};
 const char* DISPLAY_DATA_LABEL[] = {"Данные дисплея", "Display data"};
 const char* DISPLAY_DATA_SHOW_SWITCH[] = {"Автопоказ", "Auto show"};
+const char* WAVE_LABEL[] = {"Волна:", "Wave:"};
+const char* WAVE_MIN_NAME[] = {"Яркость фона, %:", "Background brightness, %:"};
+const char* WAVE_ATTACK_NAME[] = {"Разгорание, мс:", "Rise, ms:"};
+const char* WAVE_DECAY_NAME[] = {"Шлейф (затухание), мс:", "Trail (decay), ms:"};
+const char* WAVE_STEP_NAME[] = {"Шаг между лампами, мс:", "Step between tubes, ms:"};
+const char* WAVE_DIR_NAME[] = {"Направление:", "Direction:"};
+const char* WAVE_DIR_ARRAY[] = {"Попеременно,Слева направо,Справа налево", "Alternate,Left to right,Right to left"};
+const char* WAVE_DEFAULTS_BTN[] = {"По умолчанию", "Defaults"};
 const char* SETTING_ANIM_NAME[] = {"Эффект цифр:", "Digit effect:"};
 const char* SETTING_ANIM_SEC_NAME[] = {"Смена через (сек):", "Change every (sec):"};
+#if defined(IV_13) || defined(IV_20)
 const char* SETTING_ANIM_ARRAY[] = {"Автоцикл,Обычный,Перебор,Кроссфейд,Затухание", "Auto cycle,None,Sequential,Crossfade,Fade out / in"};
+#else
+const char* SETTING_ANIM_ARRAY[] = {"Автоцикл,Обычный,Перебор,Кроссфейд,Затухание,Волна", "Auto cycle,None,Sequential,Crossfade,Fade out / in,Wave"};
+#endif
 const char* DISPLAY_MODE_ANIM_NAME[] = {"Анимация режимов:", "Mode change animation:"};
 const char* DISPLAY_MODE_ANIM_ARRAY[] = {"Случайная,Слева направо,Справа налево,К центру,От центра,Случ. лампы,Чётн->нечётн,Нечётн->чётн,Перебор цифр,Кроссфейд,-> LTR,<- RTL,Случ. перебор", "Random,Left to right,Right to left,To center,From center,Random tubes,Even then odd,Odd then even,Digit switch,Crossfade,Marquee LTR,Marquee RTL,Random digit flip"};
 const char* DISPLAY_DOTS_ANIM_NAME[] = {"Анимация точек:", "Dots animation:"};
 #ifdef IN_14
-const char* DISPLAY_DOTS_ANIM_ARRAY[] = {"Бегущая,Мигают разделители,Разделители попеременно,Без точек",
-                                         "Running,Blinking separators,Alternating separators,No dots"};
+const char* DISPLAY_DOTS_ANIM_ARRAY[] = {"Бегущая,Мигают разделители,Разделители попеременно,Без точек,Случайная",
+                                         "Running,Blinking separators,Alternating separators,No dots,Random"};
 #else
-const char* DISPLAY_DOTS_ANIM_ARRAY[] = {"Бегущая,Две точки,Попеременно", "Running,Two dots,Alternate"};
+const char* DISPLAY_DOTS_ANIM_ARRAY[] = {"Бегущая,Две точки,Попеременно,Случайная", "Running,Two dots,Alternate,Random"};
 #endif
-const char* DISPLAY_DOTS_RANDOM_SWITCH[] = {"Случайные точки", "Random dots"};
 
 const char* SETTING_WEB_AUTH_NAME[] = {"Защита веб-интерфейса", "Web interface security"};
 const char* SETTING_WEB_AUTH_PASSWORD[] = {"Новый пароль:", "New password:"};

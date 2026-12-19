@@ -31,9 +31,11 @@ String httpGETRequest(const char * serverName) {
   return payload;
 }
 
-void updateCryptoRates()
+// true — получен хотя бы один курс
+bool updateCryptoRates()
 {
-  if (WiFi.status() != WL_CONNECTED) return;
+  if (WiFi.status() != WL_CONNECTED) return false;
+  bool got = false;
 
   unsigned long deadline = millis() + 6000;
   String payload;
@@ -42,9 +44,9 @@ void updateCryptoRates()
   JSONVar json = JSON.parse(payload);
   if (JSON.typeof(json) != "undefined") {
     if (JSON.typeof(json["bitcoin"]) != "undefined" && JSON.typeof(json["bitcoin"]["usd"]) != "undefined")
-      pricebtc = (int)json["bitcoin"]["usd"];
+      { pricebtc = (int)json["bitcoin"]["usd"]; got = true; }
     if (JSON.typeof(json["ethereum"]) != "undefined" && JSON.typeof(json["ethereum"]["usd"]) != "undefined")
-      priceeth = (int)json["ethereum"]["usd"];
+      { priceeth = (int)json["ethereum"]["usd"]; got = true; }
   }
 
   if (millis() < deadline) {
@@ -52,10 +54,13 @@ void updateCryptoRates()
     json = JSON.parse(payload);
     if (JSON.typeof(json) != "undefined" && JSON.typeof(json["Valute"]) != "undefined" && JSON.typeof(json["Valute"]["USD"]) != "undefined" && JSON.typeof(json["Valute"]["USD"]["Value"]) != "undefined") {
       usdRubRate = (int)((double)json["Valute"]["USD"]["Value"] + 0.5);
+      got = true;
     }
   }
 
-  log_add('I', "Rates update BTC=%d ETH=%d USD/RUB=%d", pricebtc, priceeth, usdRubRate);
+  if (got) log_add('I', "Rates update BTC=%d ETH=%d USD/RUB=%d", pricebtc, priceeth, usdRubRate);
+  else log_add('W', "Rates update failed, retry in 1 min");
+  return got;
 }
 
 #define NARODMON_UPDATE_INTERVAL 300000UL

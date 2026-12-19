@@ -139,6 +139,9 @@ memset(log_entries, 0, sizeof(log_entries));
 
   hspi = new SPIClass(HSPI);
   hspi->begin(HSPI_SCLK, HSPI_MISO, HSPI_MOSI, HSPI_SS);
+#ifdef NIXIE_PWM
+  npwmInit();   // программный ШИМ ламп для «Волны» (таймер 0 и задача npwm)
+#endif
 
   if (mydata.ws2812_brightness == 0) mydata.ws2812_brightness = 100;
   if (mydata.ws2812_random_sec == 0) mydata.ws2812_random_sec = 10;
@@ -173,7 +176,7 @@ memset(log_entries, 0, sizeof(log_entries));
   minute = 22;
   second = 00;
   if (mydata.anim_change_sec == 0) mydata.anim_change_sec = 30;
-  if (mydata.anim_change > 4) mydata.anim_change = 0;
+  if (mydata.anim_change > DIGIT_EFFECTS) mydata.anim_change = 0;
 
   // синхронизацию времени (SNTP) запускает networkTask, как только есть WiFi (ntpService в tasks.h)
   SwitchDisplayTimer.stop();

@@ -74,6 +74,76 @@ inline void tzPosix(byte idx, char* out, int n)
   snprintf(out, n, "UTC%+d", -g);
 }
 
+// ---------- эффект «Волна» (IN-14 / IN-18) ----------
+// Импульс яркости пробегает по лампам: на чётной секунде слева направо, на нечётной — справа налево
+// (или всегда в одну сторону). Лампа быстро разгорается (attack) и медленно гаснет (decay); следующая
+// стартует через step, поэтому за головой волны тянется затухающий шлейф.
+// Яркость лампы = общая · (min + (1 − min) · интенсивность). Параметры настраиваются в веб-интерфейсе,
+// ниже — значения по умолчанию и допустимые пределы.
+#define WAVE_MIN_BRIGHTNESS 25    // яркость фона, % от общей (0..90)
+#define WAVE_ATTACK_MS   30       // разгорание (5..300)
+#define WAVE_DECAY_MS    600      // затухание (50..2000)
+#define WAVE_STEP_MS     60       // задержка между соседними лампами (10..300)
+#define WAVE_INTERVAL_MS 1000     // волна запускается в начале каждой секунды
+#define WAVE_UPDATE_MS   5        // пересчёт яркости — каждый период программного ШИМ
+#define WAVE_MIN_LIMIT 90
+#define WAVE_ATTACK_LIM_LO 5
+#define WAVE_ATTACK_LIM_HI 300
+#define WAVE_DECAY_LIM_LO 50
+#define WAVE_DECAY_LIM_HI 2000
+#define WAVE_STEP_LIM_LO 10
+#define WAVE_STEP_LIM_HI 300
+
+struct WaveParams {
+  uint16_t minQ15;     // яркость фона, Q15 (32768 = 1,0)
+  int32_t attackUs, decayUs, stepUs;
+};
+
+inline WaveParams waveParams(byte minPct, uint16_t attackMs, uint16_t decayMs, uint16_t stepMs)
+{
+  WaveParams p;
+  if (minPct > WAVE_MIN_LIMIT) minPct = WAVE_MIN_LIMIT;
+  p.minQ15 = (uint16_t)((uint32_t)minPct * 32768 / 100);
+  p.attackUs = (int32_t)(attackMs < 1 ? 1 : attackMs) * 1000;
+  p.decayUs = (int32_t)(decayMs < 1 ? 1 : decayMs) * 1000;
+  p.stepUs = (int32_t)stepMs * 1000;
+  return p;
+}
+
+// Интенсивность импульса (Q15) через localUs микросекунд после его прихода на лампу:
+// разгорание 1 − (1 − x)³, затухание (1 − x)², до прихода и после затухания — 0
+inline uint16_t waveIntensityQ15(int32_t localUs, const WaveParams& p)
+{
+  if (localUs < 0) return 0;
+  if (localUs < p.attackUs) {
+    uint32_t y = 32768 - (uint32_t)((uint64_t)localUs * 32768 / p.attackUs);   // 1 − x
+    uint32_t y3 = (uint32_t)(((uint64_t)y * y * y) >> 30);
+    return 32768 - y3;
+  }
+  localUs -= p.attackUs;
+  if (localUs < p.decayUs) {
+    uint32_t y = 32768 - (uint32_t)((uint64_t)localUs * 32768 / p.decayUs);
+    return (uint16_t)(((uint32_t)y * y) >> 15);
+  }
+  return 0;
+}
+
+static inline uint16_t waveImpulse(byte tube, int32_t elapsedUs, bool rightToLeft, const WaveParams& p)
+{
+  byte index = rightToLeft ? 5 - tube : tube;
+  return waveIntensityQ15(elapsedUs - (int32_t)index * p.stepUs, p);
+}
+
+// Яркость лампы tube (0..5) относительно общей (Q15, от min до 1) через elapsedUs после начала секунды.
+// Если шлейф прошлой волны (направление prevRtl) ещё не погас — берётся большее, чтобы не было скачка.
+inline uint16_t waveTubeLevelQ15(byte tube, int32_t elapsedUs, bool rtl, bool prevRtl, const WaveParams& p)
+{
+  uint32_t in = waveImpulse(tube, elapsedUs, rtl, p);
+  uint32_t prev = waveImpulse(tube, elapsedUs + WAVE_INTERVAL_MS * 1000L, prevRtl, p);
+  if (prev > in) in = prev;
+  return p.minQ15 + (((uint32_t)(32768 - p.minQ15) * in) >> 15);
+}
+
 // ---------- уровни яркости ----------
 
 // Сортировка уровней по порогу (у первого порог всегда 0); cur следует за своим уровнем

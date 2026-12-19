@@ -76,7 +76,7 @@ void applyLegacyIV13()
   mydata.lng = o.lng;
   mydata.GMT = o.GMT;
   mydata.seconds_switch = o.seconds_switch;
-  mydata.dots_switch = o.dots_switch;
+  if (o.dots_switch) mydata.iv13_dots_anim = DOTS_ANIM_RANDOM;   // «случайные точки» — теперь вариант анимации
   mydata.bright_auto = o.bright_auto;
   mydata.bright_manual = lumOldToNew(o.bright_manual);   // там шкала была линейной
   mydata.bright_levels = o.bright_levels;
@@ -99,6 +99,8 @@ void migrateV6();
 void migrateV7();
 void migrateV8();
 void migrateV9();
+void migrateV10();
+void waveDefaults();
 
 // Миграция старых настроек этой прошивки (новые поля в конце структуры пришли нулями)
 bool migrateSettings()
@@ -114,6 +116,8 @@ bool migrateSettings()
   if (from < 7) migrateV7();
   if (from < 8) migrateV8();
   if (from < 9) migrateV9();
+  if (from < 10) migrateV10();
+  if (from < 11) waveDefaults();   // v11: настройки «Волны»
   mydata.cfg_ver = CFG_VER;
   log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d, alarms=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels, mydata.alarm_count);
   return true;
@@ -181,6 +185,23 @@ void migrateV9()
   mydata.iv13_dots_anim = 0;
   mydata.dots_switch = 0;
 #endif
+}
+
+// v10: «случайные точки» — не отдельный переключатель, а последний вариант анимации точек
+void migrateV10()
+{
+  if (mydata.dots_switch) mydata.iv13_dots_anim = DOTS_ANIM_RANDOM;
+  mydata.dots_switch = 0;
+}
+
+// «Волна»: параметры по умолчанию
+void waveDefaults()
+{
+  mydata.wave_min = WAVE_MIN_BRIGHTNESS;
+  mydata.wave_dir = 0;
+  mydata.wave_attack = WAVE_ATTACK_MS;
+  mydata.wave_decay = WAVE_DECAY_MS;
+  mydata.wave_step = WAVE_STEP_MS;
 }
 
 // v3: несколько будильников — прежний единственный становится первым
@@ -300,5 +321,9 @@ bool sanitizeSettings()
   if (mydata.clean_minute > 59) { mydata.clean_minute = 0; changed = true; }
   if (mydata.clean_minutes < 1 || mydata.clean_minutes > 60) { mydata.clean_minutes = 10; changed = true; }
   if (mydata.tz_idx >= TZ_COUNT) { mydata.tz_idx = tzIndexForGmt(mydata.GMT); changed = true; }
+  if (mydata.wave_min > WAVE_MIN_LIMIT || mydata.wave_dir > 2 ||
+      mydata.wave_attack < WAVE_ATTACK_LIM_LO || mydata.wave_attack > WAVE_ATTACK_LIM_HI ||
+      mydata.wave_decay < WAVE_DECAY_LIM_LO || mydata.wave_decay > WAVE_DECAY_LIM_HI ||
+      mydata.wave_step < WAVE_STEP_LIM_LO || mydata.wave_step > WAVE_STEP_LIM_HI) { waveDefaults(); changed = true; }
   return changed;
 }
