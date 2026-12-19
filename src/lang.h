@@ -6,6 +6,10 @@ const char* DEVICE_NAME[] = {"<a href='https://github.com/ch32v003j4m6/in14_in18
 const char* DEVICE_NAME[] = {"<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IN-14/IN-18</a>", "<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IN-14/IN-18 Nixie clock</a>"};
 #endif
 const char* TAB_LINKS_NAMES[] = {"Главная,Настройки,Инфо,Прошивка,Лог", "Home,Setting,Info,Firmware,Log"};
+const char* REPART_NOTE[] = {"Перейти на таблицу min_spiffs: прошивка до 1.9 МБ, LittleFS 128 КБ. Настройки сохранятся. Во время записи (доли секунды) нельзя отключать питание — иначе часы восстановятся только по USB.",
+                               "Switch to min_spiffs: firmware up to 1.9 MB, LittleFS 128 KB. Settings are kept. Do not cut power during the write (a fraction of a second) or the clock can only be recovered over USB."};
+const char* REPART_BTN[] = {"Перейти на min_spiffs", "Switch to min_spiffs"};
+const char* REPART_CONFIRM[] = {"Подтвердить: переразметить и перезагрузить", "Confirm: repartition and restart"};
 const char* LOG_TITLE[] = {"Журнал событий", "Event log"};
 const char* LOG_VERBOSE[] = {"Подробно (анимации, режимы):", "Verbose (animations, modes):"};
 const char* LOG_CLEAR[] = {"Очистить", "Clear"};

@@ -87,6 +87,13 @@ void prepareDisplayTarget(byte targetDisplay)
     ArduinoOTA.handle();
     ui.tick();
     fd.tick();
+    if (repart_request) {   // переразметка флеша с вкладки «Инфо» (repart.h)
+      repart_request = false;
+      delay(500);           // дать странице получить ответ
+      ui.tick();
+      fd.updateNow();
+      repartRun();          // при успехе перезагружает часы
+    }
 
     // метки времени пишет loop2 на другом ядре: читаем их до millis(), иначе now_ms может оказаться
     // меньше метки и разность «перевернётся» в ~4e9 (будильник оборвётся)

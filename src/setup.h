@@ -277,6 +277,8 @@ memset(log_entries, 0, sizeof(log_entries));
   loadLegacyIV13();
   fd.addWithoutWipe(true);
   FDstat_t stat = fd.read();
+  // после переразметки флеша (repart.h) настройки ждут в NVS: они не «новые», умолчания не применять
+  if (repartRestoreSettings()) stat = FD_READ;
   applyLegacyIV13();
   bool settingsChanged = migrateSettings();
   if (sanitizeSettings()) settingsChanged = true;

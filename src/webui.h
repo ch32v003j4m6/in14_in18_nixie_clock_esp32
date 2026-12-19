@@ -1,4 +1,5 @@
 #include <lang.h>
+#include <repart.h>
 
 // Экономия флеша: макросы GyverPortal разворачивают вызовы со строковыми аргументами по умолчанию
 // в каждом месте страницы (~150 раз). Через отдельные не встраиваемые функции код страницы заметно меньше
@@ -188,15 +189,13 @@ bool webOtaAllowed = false;
 void webOtaUpload() {
   HTTPUpload& u = ui.server.upload();
   if (u.status == UPLOAD_FILE_START) {
-    webOtaAllowed = sessionValid() && (u.name == "firmware" || u.name == "filesystem") && u.filename.endsWith(".bin");
+    webOtaAllowed = sessionValid() && u.name == "firmware" && u.filename.endsWith(".bin");
     if (!webOtaAllowed) {
-      log_add('W', "Web OTA rejected (login required or not a .bin)");
+      log_add('W', "Web OTA rejected (login required, not firmware or not a .bin)");
       return;
     }
-    bool fs = u.name == "filesystem";
     fd.updateNow();   // сохранить отложенные изменения настроек до перезагрузки
-    if (fs) LittleFS.end();
-    if (Update.begin(UPDATE_SIZE_UNKNOWN, fs ? U_SPIFFS : U_FLASH)) log_add('I', "Web OTA %s start", fs ? "filesystem" : "firmware");
+    if (Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) log_add('I', "Web OTA firmware start");
     else log_add('W', "Web OTA begin failed: %s", Update.errorString());
     return;
   }
@@ -292,6 +291,26 @@ void setupWebSecurity() {
 }
 
 // Вкладка «Инфо»
+// Файлы LittleFS (с подпапками) для списка на вкладке и кнопок удаления
+#define FS_LIST_MAX 24
+String fsNames[FS_LIST_MAX];
+uint32_t fsSizes[FS_LIST_MAX];
+byte fsCount = 0;
+
+void fsCollect(const char* dir) {
+  File d = LittleFS.open(dir);
+  if (!d || !d.isDirectory()) return;
+  for (File f = d.openNextFile(); f && fsCount < FS_LIST_MAX; f = d.openNextFile()) {
+    String p = f.path();
+    if (f.isDirectory()) fsCollect(p.c_str());
+    else {
+      fsNames[fsCount] = p;
+      fsSizes[fsCount] = f.size();
+      fsCount++;
+    }
+  }
+}
+
 __attribute__((noinline)) void infoHead(const char* title) {
   GP.SEND(F("<tr><td colspan=2 align=center><b>")); GP.SEND(title); GP.SEND(F("</b><hr></td></tr>"));
 }
@@ -341,6 +360,42 @@ void infoPage() {
   infoRow("LittleFS", b);
   snprintf(b, sizeof(b), "%u MB", ESP.getFlashChipSize() / (1024 * 1024));
   infoRow("Flash", b);
+
+  infoHead("LittleFS");
+  fsCount = 0;
+  fsCollect("/");
+  if (!fsCount) infoRow("—", "no files");
+  for (byte i = 0; i < fsCount; i++) {
+    GP.SEND(F("<tr><td align=left>")); GP.SEND(fsNames[i]);
+    GP.SEND(F("</td><td align=right>"));
+    snprintf(b, sizeof(b), "%u B ", (unsigned)fsSizes[i]);
+    GP.SEND(b);
+    if (fsNames[i] != "/setting.dat") {   // настройки удалить нельзя, остальное — остатки старых прошивок
+      snprintf(b, sizeof(b), "fsdel/%d", i);   // номер файла — после «/» (clickNameSub)
+      gpButtonMini(b, "X", "", GP_RED, "30px", 0, 1);
+    }
+    GP.SEND(F("</td></tr>"));
+  }
+
+  infoHead("Flash layout");
+  infoRow("Table", repartLayoutName());
+  {
+    const esp_partition_t* run = esp_ota_get_running_partition();
+    snprintf(b, sizeof(b), "%s @0x%x", run ? run->label : "?", run ? (unsigned)run->address : 0);
+    infoRow("Running", b);
+    const char* why;
+    if (repartEligible(why)) {
+      bool armed = repart_armed_ms && millis() - repart_armed_ms < 60000UL;
+      GP.SEND(F("<tr><td colspan=2 align=left>"));
+      GP.SEND(REPART_NOTE[mydata.lng]);
+      GP.SEND(F("</td></tr><tr><td colspan=2 align=center>"));
+      if (armed) gpButtonMini("repart_go", REPART_CONFIRM[mydata.lng], "", GP_RED, "", 0, 1);
+      else gpButtonMini("repart_arm", REPART_BTN[mydata.lng], "", GP_BLUE, "", 0, 1);
+      GP.SEND(F("</td></tr>"));
+    } else if (why[0] && strcmp(why, "already min_spiffs") != 0) {
+      infoRow("Repartition", why);
+    }
+  }
 
   infoHead("System");
   snprintf(b, sizeof(b), "%s rev %d, %u MHz", ESP.getChipModel(), ESP.getChipRevision(), ESP.getCpuFreqMHz());
@@ -513,9 +568,8 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
 
   } else if (ui.uri("/firmware")) {
     GP.BLOCK_THIN_BEGIN();
+    // только прошивка: образ файловой системы стёр бы настройки, а другие файлы прошивке не нужны
     GP.OTA_FIRMWARE("OTA firmware", GP_BLUE);
-    GP.OTA_FILESYSTEM("OTA filesystem", GP_BLUE);
-    GP.FILE_UPLOAD("file_upload", "Upload file");
     GP.BLOCK_END();
 
   } else if (ui.uri("/log")) {
@@ -766,11 +820,7 @@ void action(GyverPortal& ui) {
     else ui.server.send(curReqAuth ? 404 : 403);
     return;
   }
-  if (ui.upload()) {
-    if (curReqAuth) ui.saveFile("/" + ui.fileName());
-    return;
-  }
-  if (ui.uploadEnd() || ui.uploadAbort()) return;
+  if (ui.upload() || ui.uploadEnd() || ui.uploadAbort()) return;   // загрузка файлов в LittleFS отключена
 
   if (ui.uri("/logout")) {
     sessionDrop();
@@ -982,6 +1032,20 @@ void action(GyverPortal& ui) {
     log_add('I', "Verbose log %s", log_verbose ? "on" : "off");
   }
   if (ui.click("log_clear")) log_clear();
+  if (ui.click("repart_arm")) repart_armed_ms = millis();
+  if (ui.click("repart_go") && repart_armed_ms && millis() - repart_armed_ms < 60000UL) {
+    repart_armed_ms = 0;
+    repart_request = true;   // выполняет loop1 после ответа браузеру
+  }
+  if (ui.clickSub("fsdel/")) {   // удалить файл LittleFS со вкладки «Инфо» (кроме настроек)
+    int i = ui.clickNameSub(1).toInt();
+    fsCount = 0;
+    fsCollect("/");
+    if (i >= 0 && i < fsCount && fsNames[i] != "/setting.dat") {
+      bool ok = LittleFS.remove(fsNames[i]);
+      log_add(ok ? 'I' : 'W', "LittleFS remove %s: %s", fsNames[i].c_str(), ok ? "OK" : "failed");
+    }
+  }
   if (ui.clickInt("reboot_enable", mydata.reboot_enable));
   clickClamp("reboot_hour", mydata.reboot_hour, 0, 23);
   clickClamp("reboot_min", mydata.reboot_minute, 0, 59);
