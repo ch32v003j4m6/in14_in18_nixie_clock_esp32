@@ -12,7 +12,7 @@ void restoreWiFiFromNVS()
   memcpy(p, conf.sta.password, 64); p[64] = 0;
   strlcpy(mydata.ssid, s, sizeof(mydata.ssid));
   strlcpy(mydata.wifi_pass, p, sizeof(mydata.wifi_pass));
-  fd.updateNow();
+  settingsWriteNow();
   log_add('W', "WiFi credentials restored from NVS: %s", mydata.ssid);
 }
 
@@ -116,7 +116,7 @@ bool forgetWiFi() {
   mydata.ssid[0] = '\0';
   mydata.pass_v1[0] = '\0';
   mydata.wifi_pass[0] = '\0';
-  fd.updateNow();
+  settingsWriteNow();
   WiFi.disconnect(false, true);  // стереть сеть и из NVS, иначе restoreWiFiFromNVS вернёт её
   return true;
 }

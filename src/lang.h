@@ -61,20 +61,25 @@ const char* DATA_TYPE_SENSOR = ",t воздуха,t воды,t почвы,t то
 const char* DISPLAY_SECONDS_SWITCH[] = {"Вкл/выкл секунды", "On/off seconds"};
 const char* DISPLAY_DATA_LABEL[] = {"Данные дисплея", "Display data"};
 const char* DISPLAY_DATA_SHOW_SWITCH[] = {"Автопоказ", "Auto show"};
-const char* WAVE_LABEL[] = {"Волна:", "Wave:"};
+const char* WAVE_LABEL[] = {"Анимация яркости:", "Brightness animation:"};
+const char* WAVE_MODE_NAME[] = {"Режим:", "Mode:"};
+const char* WAVE_MODE_ARRAY[] = {"Волна справа налево,Волна слева направо,Волна туда-обратно,Вспышка сменившихся цифр",
+                                 "Wave right to left,Wave left to right,Wave ping-pong,Flash changed digits"};
 const char* WAVE_MIN_NAME[] = {"Яркость фона, %:", "Background brightness, %:"};
+const char* WAVE_PEAK_NAME[] = {"Яркость пика, %:", "Peak brightness, %:"};
 const char* WAVE_ATTACK_NAME[] = {"Разгорание, мс:", "Rise, ms:"};
-const char* WAVE_DECAY_NAME[] = {"Шлейф (затухание), мс:", "Trail (decay), ms:"};
-const char* WAVE_STEP_NAME[] = {"Шаг между лампами, мс:", "Step between tubes, ms:"};
-const char* WAVE_DIR_NAME[] = {"Направление:", "Direction:"};
-const char* WAVE_DIR_ARRAY[] = {"Попеременно,Слева направо,Справа налево", "Alternate,Left to right,Right to left"};
+const char* WAVE_DECAY_NAME[] = {"Затухание, мс:", "Decay, ms:"};
+const char* WAVE_POWER_NAME[] = {"Кривая затухания (степень):", "Decay curve (power):"};
+const char* WAVE_STEP_NAME[] = {"Шаг волны между лампами, мс:", "Wave step between tubes, ms:"};
+const char* WAVE_SENSOR_NAME[] = {"Яркость по датчику освещённости:", "Brightness by light sensor:"};
+const char* WAVE_SYNC_NAME[] = {"Цифры меняются вместе с волной:", "Digits change with the wave:"};
 const char* WAVE_DEFAULTS_BTN[] = {"По умолчанию", "Defaults"};
 const char* SETTING_ANIM_NAME[] = {"Эффект цифр:", "Digit effect:"};
 const char* SETTING_ANIM_SEC_NAME[] = {"Смена через (сек):", "Change every (sec):"};
 #if defined(IV_13) || defined(IV_20)
 const char* SETTING_ANIM_ARRAY[] = {"Автоцикл,Обычный,Перебор,Кроссфейд,Затухание", "Auto cycle,None,Sequential,Crossfade,Fade out / in"};
 #else
-const char* SETTING_ANIM_ARRAY[] = {"Автоцикл,Обычный,Перебор,Кроссфейд,Затухание,Волна", "Auto cycle,None,Sequential,Crossfade,Fade out / in,Wave"};
+const char* SETTING_ANIM_ARRAY[] = {"Автоцикл,Обычный,Перебор,Кроссфейд,Затухание,Анимация яркости", "Auto cycle,None,Sequential,Crossfade,Fade out / in,Brightness animation"};
 #endif
 const char* DISPLAY_MODE_ANIM_NAME[] = {"Анимация режимов:", "Mode change animation:"};
 const char* DISPLAY_MODE_ANIM_ARRAY[] = {"Случайная,Слева направо,Справа налево,К центру,От центра,Случ. лампы,Чётн->нечётн,Нечётн->чётн,Перебор цифр,Кроссфейд,-> LTR,<- RTL,Случ. перебор", "Random,Left to right,Right to left,To center,From center,Random tubes,Even then odd,Odd then even,Digit switch,Crossfade,Marquee LTR,Marquee RTL,Random digit flip"};

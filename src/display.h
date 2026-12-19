@@ -227,6 +227,8 @@ void UpdateDisplay()
   }
   #endif
 
+  uint32_t dig[6];   // только катоды цифр — без точек (для анимации яркости)
+  for (byte i = 0; i < 6; i++) dig[i] = (uint32_t)bufer[i];
 #ifdef IN_14
   if ((display == 0) && timeon) in14Dots();
   else if (clean_active) {
@@ -235,9 +237,12 @@ void UpdateDisplay()
   }
 #endif
 
-  // кадр: вклад каждой лампы отдельно (для программного ШИМ «Волны») и символьные лампы
-  uint32_t tw[6][NIXIE_WORDS], ex[NIXIE_WORDS] = {0};
-  for (byte i = 0; i < 6; i++) nixieTubeWords(i, (uint32_t)bufer[i], tw[i]);
+  // кадр: вклад каждой лампы отдельно — цифра и точки (для анимации яркости), символьные лампы
+  uint32_t tw[6][NIXIE_WORDS], td[6][NIXIE_WORDS], ex[NIXIE_WORDS] = {0};
+  for (byte i = 0; i < 6; i++) {
+    nixieTubeWords(i, dig[i], tw[i]);
+    nixieTubeWords(i, (uint32_t)bufer[i] & ~dig[i], td[i]);
+  }
 #ifdef IN_14
   if (lamp_celsius_hv31) ex[1] |= (1UL << 13);   // C
   if (lamp_percent_hv32) ex[1] |= (1UL << 12);   // %
@@ -250,7 +255,8 @@ void UpdateDisplay()
   if (lamp_plus_hv32) ex[0] |= (1UL << 31);
 #endif
   portENTER_CRITICAL(&npwmMux);
-  memcpy(npwmTube, tw, sizeof(tw));
+  memcpy(npwmDigit, tw, sizeof(tw));
+  memcpy(npwmDots, td, sizeof(td));
   memcpy(npwmExtra, ex, sizeof(ex));
   portEXIT_CRITICAL(&npwmMux);
   if (npwmActive) return;   // выводит npwmTask
@@ -258,7 +264,7 @@ void UpdateDisplay()
   uint32_t w[NIXIE_WORDS];
   for (byte j = 0; j < NIXIE_WORDS; j++) {
     w[j] = ex[j];
-    for (byte i = 0; i < 6; i++) w[j] |= tw[i][j];
+    for (byte i = 0; i < 6; i++) w[j] |= tw[i][j] | td[i][j];
   }
   nixieWrite(w, dispSpiHz);
 #endif

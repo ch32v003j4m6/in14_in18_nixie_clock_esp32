@@ -4,6 +4,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
+#include <math.h>
 #ifndef ARDUINO
 typedef uint8_t byte;
 #endif
@@ -74,74 +75,145 @@ inline void tzPosix(byte idx, char* out, int n)
   snprintf(out, n, "UTC%+d", -g);
 }
 
-// ---------- эффект «Волна» (IN-14 / IN-18) ----------
-// Импульс яркости пробегает по лампам: на чётной секунде слева направо, на нечётной — справа налево
-// (или всегда в одну сторону). Лампа быстро разгорается (attack) и медленно гаснет (decay); следующая
-// стартует через step, поэтому за головой волны тянется затухающий шлейф.
-// Яркость лампы = общая · (min + (1 − min) · интенсивность). Параметры настраиваются в веб-интерфейсе,
-// ниже — значения по умолчанию и допустимые пределы.
-#define WAVE_MIN_BRIGHTNESS 25    // яркость фона, % от общей (0..90)
-#define WAVE_ATTACK_MS   30       // разгорание (5..300)
-#define WAVE_DECAY_MS    600      // затухание (50..2000)
-#define WAVE_STEP_MS     60       // задержка между соседними лампами (10..300)
-#define WAVE_INTERVAL_MS 1000     // волна запускается в начале каждой секунды
-#define WAVE_UPDATE_MS   5        // пересчёт яркости — каждый период программного ШИМ
-#define WAVE_MIN_LIMIT 90
-#define WAVE_ATTACK_LIM_LO 5
-#define WAVE_ATTACK_LIM_HI 300
-#define WAVE_DECAY_LIM_LO 50
-#define WAVE_DECAY_LIM_HI 2000
-#define WAVE_STEP_LIM_LO 10
-#define WAVE_STEP_LIM_HI 300
+// ---------- анимация яркости ламп IN-14 / IN-18 ----------
+// Яркость каждой лампы — доля общей (Q15: 32768 = 1,0, т. е. 100 % от яркости, заданной пользователем).
+// У каждой лампы своё состояние (TubeAnim): текущая яркость, яркость в начале импульса, время запуска,
+// фаза. Импульс: быстрое плавное разгорание от ТЕКУЩЕЙ яркости до пика (smoothstep), затем медленное
+// затухание от пика до фона по (1 − t)^power. Повторный импульс во время затухания начинается с текущей
+// яркости — без сброса. Режимы решают, когда запускать импульсы (nixie_driver.h).
+//
+// Параметры по умолчанию (меняются в веб-интерфейсе, вступают в силу сразу):
+#define BANIM_BASE_BRIGHTNESS  25    // фон, % от общей яркости
+#define BANIM_PEAK_BRIGHTNESS  100   // пик, % от общей яркости
+#define BANIM_ATTACK_TIME_MS   35    // разгорание
+#define BANIM_DECAY_TIME_MS    950   // затухание
+#define BANIM_WAVE_STEP_MS     90    // задержка между соседними лампами в волне
+#define BANIM_WAVE_PERIOD_MS   1000  // волна запускается каждую секунду
+#define BANIM_DECAY_POWER_X10  20    // степень затухания · 10 (2,0)
+#define BANIM_SYNC_DIGITS      1     // SYNC_DIGIT_CHANGE_WITH_WAVE: цифра лампы меняется, когда к ней приходит волна
+#define BANIM_UPDATE_MS        5     // пересчёт яркости — каждый период программного ШИМ
+// пределы настроек
+#define BANIM_BASE_MAX 90
+#define BANIM_ATTACK_MIN 5
+#define BANIM_ATTACK_MAX 300
+#define BANIM_DECAY_MIN 50
+#define BANIM_DECAY_MAX 3000
+#define BANIM_STEP_MIN 10
+#define BANIM_STEP_MAX 300
+#define BANIM_POWER_MIN_X10 10
+#define BANIM_POWER_MAX_X10 40
 
-struct WaveParams {
-  uint16_t minQ15;     // яркость фона, Q15 (32768 = 1,0)
-  int32_t attackUs, decayUs, stepUs;
+// режимы
+#define BANIM_WAVE_RTL        0   // волна 5 → 0 каждую секунду
+#define BANIM_WAVE_LTR        1   // волна 0 → 5 каждую секунду
+#define BANIM_WAVE_PING_PONG  2   // нечётная секунда 0 → 5, чётная 5 → 0
+#define BANIM_CHANGED_DIGITS  3   // вспыхивают только лампы, где сменилась цифра
+#define BANIM_MODES           4
+
+#define BANIM_LUT 256             // таблица затухания (1 − t)^power, 257 точек, линейная интерполяция
+
+struct BrightAnimParams {
+  uint16_t baseQ15, peakQ15;
+  uint32_t attackUs, decayUs, stepUs;
+  byte lutPowerX10;               // для какой степени построена таблица (0 — не построена)
+  uint16_t decayLut[BANIM_LUT + 1];
 };
 
-inline WaveParams waveParams(byte minPct, uint16_t attackMs, uint16_t decayMs, uint16_t stepMs)
+inline void brightAnimSetParams(BrightAnimParams& p, byte basePct, byte peakPct, uint16_t attackMs,
+                                uint16_t decayMs, uint16_t stepMs, byte powerX10)
 {
-  WaveParams p;
-  if (minPct > WAVE_MIN_LIMIT) minPct = WAVE_MIN_LIMIT;
-  p.minQ15 = (uint16_t)((uint32_t)minPct * 32768 / 100);
-  p.attackUs = (int32_t)(attackMs < 1 ? 1 : attackMs) * 1000;
-  p.decayUs = (int32_t)(decayMs < 1 ? 1 : decayMs) * 1000;
-  p.stepUs = (int32_t)stepMs * 1000;
-  return p;
-}
-
-// Интенсивность импульса (Q15) через localUs микросекунд после его прихода на лампу:
-// разгорание 1 − (1 − x)³, затухание (1 − x)², до прихода и после затухания — 0
-inline uint16_t waveIntensityQ15(int32_t localUs, const WaveParams& p)
-{
-  if (localUs < 0) return 0;
-  if (localUs < p.attackUs) {
-    uint32_t y = 32768 - (uint32_t)((uint64_t)localUs * 32768 / p.attackUs);   // 1 − x
-    uint32_t y3 = (uint32_t)(((uint64_t)y * y * y) >> 30);
-    return 32768 - y3;
+  if (basePct > BANIM_BASE_MAX) basePct = BANIM_BASE_MAX;
+  if (peakPct > 100) peakPct = 100;
+  if (peakPct < basePct) peakPct = basePct;
+  if (powerX10 < BANIM_POWER_MIN_X10) powerX10 = BANIM_POWER_MIN_X10;
+  if (powerX10 > BANIM_POWER_MAX_X10) powerX10 = BANIM_POWER_MAX_X10;
+  p.baseQ15 = (uint16_t)((uint32_t)basePct * 32768 / 100);
+  p.peakQ15 = (uint16_t)((uint32_t)peakPct * 32768 / 100);
+  p.attackUs = (uint32_t)(attackMs ? attackMs : 1) * 1000;
+  p.decayUs = (uint32_t)(decayMs ? decayMs : 1) * 1000;
+  p.stepUs = (uint32_t)stepMs * 1000;
+  if (p.lutPowerX10 != powerX10) {   // таблица — только при смене степени (powf не в прерывании)
+    for (int k = 0; k <= BANIM_LUT; k++)
+      p.decayLut[k] = (uint16_t)(powf(1.0f - (float)k / BANIM_LUT, powerX10 / 10.0f) * 32768.0f + 0.5f);
+    p.lutPowerX10 = powerX10;
   }
-  localUs -= p.attackUs;
-  if (localUs < p.decayUs) {
-    uint32_t y = 32768 - (uint32_t)((uint64_t)localUs * 32768 / p.decayUs);
-    return (uint16_t)(((uint32_t)y * y) >> 15);
+}
+
+// smoothstep t²·(3 − 2t), t и результат в Q15
+inline uint32_t smoothstepQ15(uint32_t t)
+{
+  if (t >= 32768) return 32768;
+  return (uint32_t)(((uint64_t)t * t * (3 * 32768 - 2 * t)) >> 30);
+}
+
+// (1 − t)^power по таблице, t в Q15
+inline uint32_t decayCurveQ15(uint32_t t, const BrightAnimParams& p)
+{
+  if (t >= 32768) return 0;
+  uint32_t i = t >> 7, f = t & 127;   // 32768 / 256 = 128
+  return (p.decayLut[i] * (128 - f) + p.decayLut[i + 1] * f) >> 7;
+}
+
+enum { TUBE_IDLE = 0, TUBE_ATTACK, TUBE_DECAY };
+
+struct TubeAnim {
+  uint16_t cur;     // текущая яркость, Q15
+  uint16_t start;   // яркость в начале импульса
+  uint32_t t0;      // время запуска импульса, мкс
+  byte state;
+};
+
+inline void tubeAnimReset(TubeAnim& a, const BrightAnimParams& p)
+{
+  a.cur = a.start = p.baseQ15;
+  a.t0 = 0;
+  a.state = TUBE_IDLE;
+}
+
+// Импульс: разгорание начинается с текущей яркости
+inline void tubeAnimTrigger(TubeAnim& a, uint32_t atUs)
+{
+  a.start = a.cur;
+  a.t0 = atUs;
+  a.state = TUBE_ATTACK;
+}
+
+// Яркость лампы в момент nowUs (Q15)
+inline uint16_t tubeAnimUpdate(TubeAnim& a, uint32_t nowUs, const BrightAnimParams& p)
+{
+  uint32_t el = nowUs - a.t0;
+  if ((int32_t)el < 0) el = 0;   // импульс запланирован чуть позже кадра
+  if (a.state == TUBE_ATTACK) {
+    if (el < p.attackUs) {
+      uint32_t t = (uint32_t)((uint64_t)el * 32768 / p.attackUs);
+      int32_t d = (int32_t)p.peakQ15 - (int32_t)a.start;
+      a.cur = (uint16_t)((int32_t)a.start + (int32_t)(((int64_t)d * smoothstepQ15(t)) >> 15));
+      return a.cur;
+    }
+    a.state = TUBE_DECAY;
   }
-  return 0;
+  if (a.state == TUBE_DECAY) {
+    uint32_t d = el - p.attackUs;
+    if (d < p.decayUs) {
+      uint32_t t = (uint32_t)((uint64_t)d * 32768 / p.decayUs);
+      a.cur = (uint16_t)(p.baseQ15 + ((((uint32_t)p.peakQ15 - p.baseQ15) * decayCurveQ15(t, p)) >> 15));
+      return a.cur;
+    }
+    a.state = TUBE_IDLE;
+  }
+  a.cur = p.baseQ15;   // после затухания — фон
+  return a.cur;
 }
 
-static inline uint16_t waveImpulse(byte tube, int32_t elapsedUs, bool rightToLeft, const WaveParams& p)
-{
-  byte index = rightToLeft ? 5 - tube : tube;
-  return waveIntensityQ15(elapsedUs - (int32_t)index * p.stepUs, p);
-}
+// Порядковый номер лампы в волне (0 — первая): rtl — справа налево
+inline byte waveIndex(byte tube, bool rtl) { return rtl ? 5 - tube : tube; }
 
-// Яркость лампы tube (0..5) относительно общей (Q15, от min до 1) через elapsedUs после начала секунды.
-// Если шлейф прошлой волны (направление prevRtl) ещё не погас — берётся большее, чтобы не было скачка.
-inline uint16_t waveTubeLevelQ15(byte tube, int32_t elapsedUs, bool rtl, bool prevRtl, const WaveParams& p)
+// Направление волны в начале секунды sec: RTL / LTR, «туда-обратно» — нечётная 0 → 5, чётная 5 → 0
+inline bool waveRtlFor(byte mode, int sec)
 {
-  uint32_t in = waveImpulse(tube, elapsedUs, rtl, p);
-  uint32_t prev = waveImpulse(tube, elapsedUs + WAVE_INTERVAL_MS * 1000L, prevRtl, p);
-  if (prev > in) in = prev;
-  return p.minQ15 + (((uint32_t)(32768 - p.minQ15) * in) >> 15);
+  if (mode == BANIM_WAVE_RTL) return true;
+  if (mode == BANIM_WAVE_LTR) return false;
+  return (sec & 1) == 0;
 }
 
 // ---------- уровни яркости ----------

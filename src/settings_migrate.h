@@ -101,6 +101,8 @@ void migrateV8();
 void migrateV9();
 void migrateV10();
 void waveDefaults();
+void migrateV12(byte from);
+void migrateV13();
 
 // Миграция старых настроек этой прошивки (новые поля в конце структуры пришли нулями)
 bool migrateSettings()
@@ -117,7 +119,9 @@ bool migrateSettings()
   if (from < 8) migrateV8();
   if (from < 9) migrateV9();
   if (from < 10) migrateV10();
-  if (from < 11) waveDefaults();   // v11: настройки «Волны»
+  if (from < 12) migrateV12(from);   // v11–12: анимация яркости ламп (сразу в нумерации v13)
+  else if (from < 13) migrateV13();  // v13: убран режим «Статично»
+  if (from >= 12 && from < 14) mydata.anim_sensor = 1;   // v14: яркость анимации по датчику (v<12 — в waveDefaults)
   mydata.cfg_ver = CFG_VER;
   log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d, alarms=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels, mydata.alarm_count);
   return true;
@@ -197,11 +201,30 @@ void migrateV10()
 // «Волна»: параметры по умолчанию
 void waveDefaults()
 {
-  mydata.wave_min = WAVE_MIN_BRIGHTNESS;
-  mydata.wave_dir = 0;
-  mydata.wave_attack = WAVE_ATTACK_MS;
-  mydata.wave_decay = WAVE_DECAY_MS;
-  mydata.wave_step = WAVE_STEP_MS;
+  mydata.wave_min = BANIM_BASE_BRIGHTNESS;
+  mydata.wave_attack = BANIM_ATTACK_TIME_MS;
+  mydata.wave_decay = BANIM_DECAY_TIME_MS;
+  mydata.wave_step = BANIM_WAVE_STEP_MS;
+  mydata.anim_peak = BANIM_PEAK_BRIGHTNESS;
+  mydata.anim_power = BANIM_DECAY_POWER_X10;
+  mydata.anim_sync = BANIM_SYNC_DIGITS;
+  mydata.anim_sensor = 1;
+}
+
+// v12: «Волна» стала «Анимацией яркости» с режимами; направление прежней волны переносится в режим,
+// параметры — новые по умолчанию (умолчание режима — «туда-обратно», как прежняя волна)
+// v13: режим «Статично» (0) убран, остальные сдвинулись на 1; «Статично» -> «туда-обратно»
+void migrateV13()
+{
+  mydata.anim_mode = mydata.anim_mode == 0 ? BANIM_WAVE_PING_PONG : (byte)(mydata.anim_mode - 1);
+}
+
+void migrateV12(byte from)
+{
+  byte mode = BANIM_WAVE_PING_PONG;
+  if (from >= 11) mode = mydata.wave_dir == 1 ? BANIM_WAVE_LTR : mydata.wave_dir == 2 ? BANIM_WAVE_RTL : BANIM_WAVE_PING_PONG;
+  waveDefaults();
+  mydata.anim_mode = mode;
 }
 
 // v3: несколько будильников — прежний единственный становится первым
@@ -321,9 +344,14 @@ bool sanitizeSettings()
   if (mydata.clean_minute > 59) { mydata.clean_minute = 0; changed = true; }
   if (mydata.clean_minutes < 1 || mydata.clean_minutes > 60) { mydata.clean_minutes = 10; changed = true; }
   if (mydata.tz_idx >= TZ_COUNT) { mydata.tz_idx = tzIndexForGmt(mydata.GMT); changed = true; }
-  if (mydata.wave_min > WAVE_MIN_LIMIT || mydata.wave_dir > 2 ||
-      mydata.wave_attack < WAVE_ATTACK_LIM_LO || mydata.wave_attack > WAVE_ATTACK_LIM_HI ||
-      mydata.wave_decay < WAVE_DECAY_LIM_LO || mydata.wave_decay > WAVE_DECAY_LIM_HI ||
-      mydata.wave_step < WAVE_STEP_LIM_LO || mydata.wave_step > WAVE_STEP_LIM_HI) { waveDefaults(); changed = true; }
+  if (mydata.wave_min > BANIM_BASE_MAX || mydata.anim_peak > 100 || mydata.anim_peak < mydata.wave_min ||
+      mydata.wave_attack < BANIM_ATTACK_MIN || mydata.wave_attack > BANIM_ATTACK_MAX ||
+      mydata.wave_decay < BANIM_DECAY_MIN || mydata.wave_decay > BANIM_DECAY_MAX ||
+      mydata.wave_step < BANIM_STEP_MIN || mydata.wave_step > BANIM_STEP_MAX ||
+      mydata.anim_power < BANIM_POWER_MIN_X10 || mydata.anim_power > BANIM_POWER_MAX_X10 || mydata.anim_sync > 1 || mydata.anim_sensor > 1) {
+    waveDefaults();
+    changed = true;
+  }
+  if (mydata.anim_mode >= BANIM_MODES) { mydata.anim_mode = BANIM_WAVE_PING_PONG; changed = true; }
   return changed;
 }

@@ -72,7 +72,7 @@ void webOtaUpload() {
       log_add('W', "Web OTA rejected (login required, not firmware or not a .bin)");
       return;
     }
-    fd.updateNow();   // сохранить отложенные изменения настроек до перезагрузки
+    settingsWriteNow();   // сохранить отложенные изменения настроек до перезагрузки
     if (Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) log_add('I', "Web OTA firmware start");
     else log_add('W', "Web OTA begin failed: %s", Update.errorString());
     return;

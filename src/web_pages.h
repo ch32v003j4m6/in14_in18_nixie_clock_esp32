@@ -302,14 +302,18 @@ M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect(
 GP.BREAK();
 M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_SEC_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("anim_change_sec", mydata.anim_change_sec, 3, 300, 1, 0, GP_BLUE, "60px", 0);););
 #ifdef NIXIE_PWM
-// настройки «Волны» — применяются сразу, без перезагрузки
+// анимация яркости ламп (эффект цифр «Анимация яркости») — применяется сразу, без перезагрузки
 GP.HR();
 M_BOX(GP_CENTER, gpLabel(WAVE_LABEL[mydata.lng]););
-M_BOX(GP_LEFT, gpLabel(WAVE_MIN_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_min", mydata.wave_min, 0, WAVE_MIN_LIMIT, 5, 0, GP_BLUE, "60px", 0);););
-M_BOX(GP_LEFT, gpLabel(WAVE_ATTACK_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_attack", mydata.wave_attack, WAVE_ATTACK_LIM_LO, WAVE_ATTACK_LIM_HI, 5, 0, GP_BLUE, "60px", 0);););
-M_BOX(GP_LEFT, gpLabel(WAVE_DECAY_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_decay", mydata.wave_decay, WAVE_DECAY_LIM_LO, WAVE_DECAY_LIM_HI, 50, 0, GP_BLUE, "60px", 0);););
-M_BOX(GP_LEFT, gpLabel(WAVE_STEP_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_step", mydata.wave_step, WAVE_STEP_LIM_LO, WAVE_STEP_LIM_HI, 10, 0, GP_BLUE, "60px", 0);););
-M_BOX(GP_LEFT, gpLabel(WAVE_DIR_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("wave_dir", WAVE_DIR_ARRAY[mydata.lng], mydata.wave_dir, 0, 0, 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_MODE_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("anim_mode", WAVE_MODE_ARRAY[mydata.lng], mydata.anim_mode, 0, 0, 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_MIN_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_min", mydata.wave_min, 0, BANIM_BASE_MAX, 5, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_PEAK_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("anim_peak", mydata.anim_peak, 10, 100, 5, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_ATTACK_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_attack", mydata.wave_attack, BANIM_ATTACK_MIN, BANIM_ATTACK_MAX, 5, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_DECAY_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_decay", mydata.wave_decay, BANIM_DECAY_MIN, BANIM_DECAY_MAX, 50, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_POWER_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("anim_power", mydata.anim_power / 10.0f, BANIM_POWER_MIN_X10 / 10.0f, BANIM_POWER_MAX_X10 / 10.0f, 0.1f, 1, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_STEP_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("wave_step", mydata.wave_step, BANIM_STEP_MIN, BANIM_STEP_MAX, 10, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(WAVE_SENSOR_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("anim_sensor", mydata.anim_sensor);););
+M_BOX(GP_LEFT, gpLabel(WAVE_SYNC_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("anim_sync", mydata.anim_sync);););
 M_BOX(GP_CENTER, gpButtonMini("wave_def", WAVE_DEFAULTS_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
 GP.HR();
 #endif
@@ -372,7 +376,7 @@ M_BOX(GP_LEFT, gpLabel(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, gpSw
     GP.BLOCK_END();
 
       // Яркость подсветки WS2812: уровни по освещённости VEML7700, как у индикаторов
-  if (sortLedLevels()) fd.updateNow();
+  if (sortLedLevels()) settingsWriteNow();
   GP.BLOCK_THIN_BEGIN();
   M_BOX(GP_CENTER, gpLabel(LED_TITLE[mydata.lng]););
   GP.HR();
@@ -387,7 +391,7 @@ M_BOX(GP_LEFT, gpLabel(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, gpSw
   M_BOX(GP_LEFT, gpLabel(BRIGHT_HYST[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("l_hyst", mydata.led_hyst, 0, 50, 1, 0, GP_BLUE, "50px", 0);););
   GP.BLOCK_END();
   // Яркость индикаторов: уровни по освещённости VEML7700 (перенесено из прошивки NixieClock_IV13)
-  if (sortBrightLevels()) fd.updateNow();  // порядок уровней по порогу перед выводом
+  if (sortBrightLevels()) settingsWriteNow();  // порядок уровней по порогу перед выводом
   GP.BLOCK_THIN_BEGIN();
   M_BOX(GP_CENTER, gpLabel(BRIGHT_TITLE[mydata.lng]););
   GP.HR();

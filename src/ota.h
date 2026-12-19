@@ -9,7 +9,7 @@ void OtaUpdate()
   ArduinoOTA.setHostname(otaHostname);
   ArduinoOTA.setPassword(webPass);   // пароль прошивки по сети = пароль веб-интерфейса (upload_flags = --auth=...)
   ArduinoOTA.onStart([]() {
-    fd.updateNow();   // настройки пишутся с задержкой — сохранить до перезагрузки
+    settingsWriteNow();   // настройки пишутся с задержкой — сохранить до перезагрузки
     String type;
     if (ArduinoOTA.getCommand() == U_FLASH)
       type = "sketch";

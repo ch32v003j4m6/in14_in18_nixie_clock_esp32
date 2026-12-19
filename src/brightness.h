@@ -63,6 +63,10 @@ void AutoBrightness()
     return;
   }
   bool sensor = mydata.bright_auto && veml_ok;
+#if !(defined(IV_13) || defined(IV_20))
+  extern volatile bool banimWanted;   // nixie_driver.h
+  if (banimWanted && !mydata.anim_sensor) sensor = false;   // анимация яркости без датчика — ручная яркость
+#endif
   if (sensor) bright_level = selectLevel(vemllux, mydata.bright_lux, mydata.bright_levels, bright_level, mydata.bright_hyst);
   if (bright_preview && now - bright_preview_start > 3000) bright_preview = false;
   byte pct;
@@ -72,7 +76,12 @@ void AutoBrightness()
   else pct = mydata.bright_manual;
   bright_target_pct = pct;
   bright_duty = fadeTo(bright_duty, lum16(pct) >> 4);   // шкала по ощущению, ШИМ 12 бит (clock_logic.h)
+#if !(defined(IV_13) || defined(IV_20))
+  extern volatile uint16_t npwmHoldScale;   // nixie_driver.h: удержание на время записи во флеш
+  ledcWrite(PWM_CHANNEL, nixiePwmValue(((uint32_t)bright_duty * npwmHoldScale) >> 15));
+#else
   ledcWrite(PWM_CHANNEL, nixiePwmValue(bright_duty));
+#endif
 }
 
 void startBrightPreview(byte pct)

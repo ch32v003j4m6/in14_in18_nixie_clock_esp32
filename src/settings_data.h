@@ -3,7 +3,7 @@
 
 #define BRIGHT_MAX_LEVELS 8   // максимум уровней яркости индикаторов
 #define NAROD_MAX 8           // максимум датчиков narodmon с одного прибора
-#define CFG_VER 11            // версия миграции настроек (поле cfg_ver)
+#define CFG_VER 14            // версия миграции настроек (поле cfg_ver)
 
 #define ALARM_MAX 6
 struct AlarmCfg {
@@ -100,13 +100,45 @@ struct Data {
   byte clean_hour, clean_minute;            // время запуска
   byte clean_minutes;                       // длительность, мин (1..60)
   byte tz_idx;                              // часовой пояс (cfg_ver 8): индекс в TZ_POSIX / UTC±N (clock_logic.h)
-  // эффект «Волна» IN-14 / IN-18 (cfg_ver 11, пределы — WAVE_* в clock_logic.h)
-  byte wave_min;                            // яркость фона, % от общей
-  byte wave_dir;                            // 0 — попеременно, 1 — слева направо, 2 — справа налево
-  uint16_t wave_attack, wave_decay, wave_step;   // разгорание, затухание, шаг между лампами, мс
+  // анимация яркости ламп IN-14 / IN-18 (cfg_ver 11–12, умолчания и пределы — BANIM_* в clock_logic.h)
+  byte wave_min;                            // фон, % от общей яркости
+  byte wave_dir;                            // не используется (v11: направление волны, перенесено в anim_mode)
+  uint16_t wave_attack, wave_decay, wave_step;   // разгорание, затухание, шаг волны между лампами, мс
+  byte anim_mode;                           // режим BANIM_* (v13: без «Статично», номера сдвинуты на 1)
+  byte anim_peak;                           // пик, % от общей яркости
+  byte anim_power;                          // степень затухания · 10
+  byte anim_sync;                           // 1 — цифра лампы меняется, когда к ней приходит волна
+  byte anim_sensor;                         // v14: 1 — во время анимации яркость по датчику, 0 — ручная
 };
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));
+
+// Отложенная запись настроек. Своя отметка времени, чтобы знать момент записи заранее: на время записи
+// во флеш программный ШИМ ламп IN-14 / IN-18 переходит в удержание (nixie_driver.h), иначе дисплей моргнёт.
+#define SETTINGS_WRITE_DELAY_MS 5000   // = таймаут FileData по умолчанию
+void npwmHoldBegin();
+void npwmHoldEnd();
+volatile bool settingsDirty = false;
+volatile uint32_t settingsDirtyAt = 0;
+
+void settingsChanged()
+{
+  settingsDirtyAt = millis();
+  settingsDirty = true;
+}
+
+void settingsWriteNow()
+{
+  settingsDirty = false;
+  npwmHoldBegin();
+  fd.updateNow();
+  npwmHoldEnd();
+}
+
+void settingsTick()
+{
+  if (settingsDirty && millis() - settingsDirtyAt >= SETTINGS_WRITE_DELAY_MS) settingsWriteNow();
+}
 GyverPortal ui(&LittleFS);
 char webPass[32] = "admin";
 bool curReqAuth = false;      // текущий HTTP-запрос пришёл от вошедшего браузера (cookie сессии), см. web_server.h

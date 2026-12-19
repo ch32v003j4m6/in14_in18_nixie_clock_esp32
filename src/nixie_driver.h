@@ -1,19 +1,29 @@
-// Вывод на газоразрядные индикаторы IN-14 / IN-18 и программный ШИМ отдельных ламп (эффект «Волна»)
+// Вывод на газоразрядные индикаторы IN-14 / IN-18 и анимация яркости отдельных ламп
 // Часть сборки одним файлом: подключается из main.cpp в указанном там порядке.
 //
-// Лампы подключены статически: каждый катод — свой выход регистров HV5222/HV5522, общую яркость задаёт
-// аппаратный ШИМ на выводе гашения (BL). Отдельной яркости ламп в схеме нет, поэтому для «Волны» регистры
-// переписываются программно: каждый период NPWM_PERIOD_US все лампы загораются, а затем каждая гаснет в
-// свой момент (до 7 записей за период). Моменты отсчитывает аппаратный таймер 0, записи делает задача
-// npwmTask с высоким приоритетом — без delay() и блокирующих циклов в основном цикле.
-// Общая яркость, ночной режим и регулировка остаются на аппаратном ШИМ и умножаются на яркость ламп.
+// Схема: лампы подключены статически (без мультиплексирования) — каждый катод на своём выходе регистров
+// HV5222/HV5522, общую яркость задаёт аппаратный ШИМ на выводе гашения BL (регулировка, автояркость,
+// ночной режим). Отдельной яркости ламп в схеме нет, поэтому она сделана программным ШИМ: каждый период
+// NPWM_PERIOD_US (5 мс, 200 Гц — частота постоянная) все лампы загораются, а затем каждая гаснет в свой
+// момент (до 7 записей в регистры за период). Моменты отсчитывает аппаратный таймер 0, записи делает
+// задача npwmTask с высоким приоритетом; основной цикл не ждёт, delay() и циклов ожидания нет.
+// Яркость ламп — доля общей, т. е. аппаратный ШИМ и ограничения схемы не меняются.
+//
+// Анимация (кривые и параметры — clock_logic.h, BANIM_*): у каждой лампы своё состояние TubeAnim;
+// режимы решают, когда запускать импульсы:
+//   волна (справа налево / слева направо / туда-обратно) — в начале секунды лампе i назначается импульс
+//     через waveIndex · шаг; хвост предыдущей волны не сбрасывается, новый импульс разгорается с текущей яркости;
+//   вспышка изменившихся цифр — импульс сразу у ламп, где сменилась цифра.
+// Другой эффект цифр — без анимации (программный ШИМ выключен).
+// Синхронизация цифр (anim_sync): цифра лампы берётся из буфера актуального времени (npwmDigit) в момент
+// прихода к ней волны и держится в буфере отображения (shownDigit); точки и символы — без задержки.
 
 #if !(defined(IV_13) || defined(IV_20))
 #define NIXIE_PWM 1
-#define NPWM_PERIOD_US 5000        // период программного ШИМ: 200 Гц (= WAVE_UPDATE_MS)
+#define NPWM_PERIOD_US 5000        // период программного ШИМ: 200 Гц (= BANIM_UPDATE_MS)
 #define NPWM_SPI_HZ 1000000        // запись в регистры ~0,1 мс (при 100 кГц — ~1 мс)
 #define NPWM_MERGE_US 60           // гашение ближе этого к текущей записи делается в ней же
-#define WAVE_RAMP_MS 250           // плавный вход в эффект и выход из него (без скачка 100 % <-> 25 %)
+#define BANIM_RAMP_MS 250          // плавный вход в анимацию и выход из неё (без скачка 100 % <-> фон)
 
 #ifdef IN_14
 #define NIXIE_WORDS 3
@@ -24,13 +34,25 @@
 hw_timer_t* npwmTimer = NULL;
 TaskHandle_t npwmTaskHandle = NULL;
 portMUX_TYPE npwmMux = portMUX_INITIALIZER_UNLOCKED;
-uint32_t npwmTube[6][NIXIE_WORDS];   // вклад каждой лампы (цифра и её точки) в слова регистров
+// буфер актуального времени — готовит UpdateDisplay (loop1)
+uint32_t npwmDigit[6][NIXIE_WORDS];  // катоды цифры каждой лампы
+uint32_t npwmDots[6][NIXIE_WORDS];   // её точки (анимация точек идёт без задержки)
 uint32_t npwmExtra[NIXIE_WORDS];     // символьные лампы °C, %, +, −
-volatile bool waveWanted = false;    // loop1: эффект должен работать сейчас
+volatile bool banimWanted = false;   // loop1: анимация должна работать сейчас
 volatile bool npwmActive = false;    // вывод ведёт npwmTask, UpdateDisplay только готовит кадр
-volatile uint32_t waveSecUs = 0;     // micros() начала текущей секунды (loop1)
-volatile bool waveRtl = false;       // волна этой секунды идёт справа налево
-volatile bool waveRtlPrev = false;   // направление прошлой (её шлейф может ещё догорать)
+volatile uint32_t banimSecUs = 0;    // micros() начала текущей секунды (loop1)
+volatile uint32_t banimSecSeq = 0;   // номер секунды — по его смене задача видит новую секунду
+volatile int banimSecond = 0;        // сама секунда (чётность — направление «туда-обратно»)
+BrightAnimParams banimParams;        // параметры (задача пересчитывает из настроек каждый кадр)
+volatile uint32_t npwmLateMax = 0;   // диагностика: наибольшее опоздание события ШИМ, мкс,
+volatile byte npwmLateSec = 0;       //   на какой секунде минуты оно было
+volatile uint32_t npwmTimeouts = 0;  //   и сколько раз будильник не сработал (loop1 пишет в журнал)
+// Удержание на время записи во флеш: оба ядра стоят десятки мс, программный ШИМ замирает, и лампы
+// застыли бы полностью горящими или погасшими (вспышка / моргание всего дисплея). Перед записью
+// задача включает все лампы, а их среднюю яркость задаёт аппаратным ШИМ — он работает и во время записи.
+volatile bool npwmHoldReq = false;
+volatile bool npwmHolding = false;
+volatile uint16_t npwmHoldScale = 32768;   // доля общей яркости на время удержания (brightness.h)
 
 // Слова регистров: w[0] — HV5222 №1, w[1] — №2, w[2] — №3 (IN-14)
 void nixieWrite(const uint32_t* w, uint32_t hz)
@@ -81,86 +103,188 @@ void IRAM_ATTR npwmIsr()
   if (woken) portYIELD_FROM_ISR();
 }
 
-static void npwmArm(int32_t us)
+// Будильник через us мкс по свободно бегущему счётчику таймера (не сбрасывается).
+// false — событие уже наступило или будильник мог не успеть взвестись: ждать нельзя, обработать сразу.
+// (Раньше счётчик обнулялся и будильник ставился на 15 мкс: если задачу в этот момент вытесняли,
+// счётчик проскакивал значение будильника, прерывание терялось и вывод замирал на 20 мс —
+// все лампы на это время застывали полностью горящими или погасшими.)
+static bool npwmArm(int32_t us)
 {
-  if (us < 15) us = 15;
-  timerWrite(npwmTimer, 0);
-  timerAlarmWrite(npwmTimer, us, false);
+  if (us < 25) return false;
+  uint64_t due = timerRead(npwmTimer) + (uint64_t)us;
+  timerAlarmWrite(npwmTimer, due, false);
   timerAlarmEnable(npwmTimer);
+  return timerRead(npwmTimer) + 10 < due;
+}
+
+static inline bool sameWords(const uint32_t* a, const uint32_t* b)
+{
+  for (byte j = 0; j < NIXIE_WORDS; j++) if (a[j] != b[j]) return false;
+  return true;
 }
 
 void npwmTask(void* pv)
 {
-  uint32_t frameStart = 0;
+  BrightAnimParams& p = banimParams;
+  TubeAnim tube[6];
   uint32_t onUs[6] = {0};
-  uint32_t tw[6][NIXIE_WORDS], ex[NIXIE_WORDS], last[NIXIE_WORDS];
+  uint32_t digit[6][NIXIE_WORDS], dots[6][NIXIE_WORDS], ex[NIXIE_WORDS];
+  uint32_t shown[6][NIXIE_WORDS];           // буфер отображения: цифры, которые сейчас на лампах
+  bool pending[6] = {false};                // назначен импульс волны
+  uint32_t pendingAt[6] = {0};
+  uint32_t last[NIXIE_WORDS];
   bool haveLast = false;
-  int32_t k = 0;   // доля эффекта, Q15: 0 — все лампы 100 %, 32768 — волна полностью
-  const int32_t kStep = 32768L * NPWM_PERIOD_US / (WAVE_RAMP_MS * 1000L);
+  uint32_t frameStart = 0, lastSeq = 0;
+  bool wait = true;
+  uint32_t dueAt = 0;   // когда должно было наступить ожидаемое событие (для диагностики)
+  int32_t k = 0;   // доля анимации, Q15: 0 — все лампы 100 %, 32768 — анимация полностью
+  const int32_t kStep = 32768L * NPWM_PERIOD_US / (BANIM_RAMP_MS * 1000L);
   for (;;) {
     if (!npwmActive) {
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
       if (!npwmActive) continue;
+      // запуск: все лампы на фоне в покое, на лампах — актуальные цифры
+      brightAnimSetParams(p, mydata.wave_min, mydata.anim_peak, mydata.wave_attack, mydata.wave_decay, mydata.wave_step, mydata.anim_power);
+      for (byte i = 0; i < 6; i++) { tubeAnimReset(tube[i], p); pending[i] = false; }
+      portENTER_CRITICAL(&npwmMux);
+      memcpy(shown, npwmDigit, sizeof(shown));
+      lastSeq = banimSecSeq;
+      portEXIT_CRITICAL(&npwmMux);
       frameStart = micros() - NPWM_PERIOD_US;   // сразу новый кадр
       haveLast = false;
+      wait = true;
+      dueAt = micros();
       k = 0;
-    } else {
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));   // таймаут — страховка, если прерывание потерялось
+    } else if (wait) {
+      // таймаут 2 мс — страховка, если прерывание всё же потерялось
+      bool woke = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2)) != 0;
+      int32_t late = (int32_t)(micros() - dueAt);
+      if (!woke && late > 500) npwmTimeouts++;   // таймаут до срока события — штатный, не сбой
+      if (late > (int32_t)npwmLateMax) { npwmLateMax = late; npwmLateSec = second; }
+    }
+    if (npwmHoldReq) {
+      // удержание (запись во флеш): все лампы горят, средняя яркость — аппаратным ШИМ
+      uint32_t sum = 0;
+      for (byte i = 0; i < 6; i++) sum += onUs[i];
+      uint32_t scale = sum * 32768UL / (6UL * NPWM_PERIOD_US);
+      npwmHoldScale = scale > 32768 ? 32768 : (uint16_t)scale;
+      uint32_t w[NIXIE_WORDS];
+      for (byte j = 0; j < NIXIE_WORDS; j++) { w[j] = ex[j]; for (byte i = 0; i < 6; i++) w[j] |= shown[i][j] | dots[i][j]; }
+      if (bright_duty >= 0) ledcWrite(PWM_CHANNEL, nixiePwmValue(((uint32_t)bright_duty * npwmHoldScale) >> 15));
+      nixieWrite(w, NPWM_SPI_HZ);
+      npwmHolding = true;
+      while (npwmHoldReq) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
+      npwmHoldScale = 32768;
+      if (bright_duty >= 0) ledcWrite(PWM_CHANNEL, nixiePwmValue(bright_duty));
+      npwmHolding = false;
+      frameStart = micros() - NPWM_PERIOD_US;
+      haveLast = false;
+      wait = true;
+      dueAt = micros();
+      continue;
     }
     uint32_t now = micros();
     if (now - frameStart >= NPWM_PERIOD_US) {
-      // новый кадр: снимок цифр и расчёт яркости ламп
+      // ---- новый кадр (каждые 5 мс): снимок буфера времени и расчёт яркости ламп ----
       frameStart += NPWM_PERIOD_US;
       if (now - frameStart >= NPWM_PERIOD_US) frameStart = now;
       portENTER_CRITICAL(&npwmMux);
-      memcpy(tw, npwmTube, sizeof(tw));
+      memcpy(digit, npwmDigit, sizeof(digit));
+      memcpy(dots, npwmDots, sizeof(dots));
       memcpy(ex, npwmExtra, sizeof(ex));
-      uint32_t sec = waveSecUs;
-      bool rtl = waveRtl, prevRtl = waveRtlPrev;
+      uint32_t secUs = banimSecUs, seq = banimSecSeq;
+      int sec = banimSecond;
       portEXIT_CRITICAL(&npwmMux);
-      // параметры из настроек — каждый кадр, изменения в веб-интерфейсе видны сразу
-      WaveParams wp = waveParams(mydata.wave_min, mydata.wave_attack, mydata.wave_decay, mydata.wave_step);
-      k = waveWanted ? min<int32_t>(k + kStep, 32768) : max<int32_t>(k - kStep, 0);
-      if (k == 0 && !waveWanted) {
-        // эффект закончился: все лампы на 100 %, дальше выводит UpdateDisplay
+      bool wanted = banimWanted;
+      byte mode = mydata.anim_mode;
+      bool wave = mode == BANIM_WAVE_RTL || mode == BANIM_WAVE_LTR || mode == BANIM_WAVE_PING_PONG;
+      bool sync = mydata.anim_sync && wave && wanted;
+      brightAnimSetParams(p, mydata.wave_min, mydata.anim_peak, mydata.wave_attack, mydata.wave_decay, mydata.wave_step, mydata.anim_power);
+      k = wanted ? min<int32_t>(k + kStep, 32768) : max<int32_t>(k - kStep, 0);
+      if (k == 0 && !wanted) {
+        // анимация закончилась: все лампы на 100 %, актуальные цифры; дальше выводит UpdateDisplay
         uint32_t w[NIXIE_WORDS];
-        for (byte j = 0; j < NIXIE_WORDS; j++) { w[j] = ex[j]; for (byte i = 0; i < 6; i++) w[j] |= tw[i][j]; }
+        for (byte j = 0; j < NIXIE_WORDS; j++) { w[j] = ex[j]; for (byte i = 0; i < 6; i++) w[j] |= digit[i][j] | dots[i][j]; }
         nixieWrite(w, NPWM_SPI_HZ);
         npwmActive = false;
         continue;
       }
-      int32_t el = (int32_t)(now - sec);
-      if (el < 0 || el > WAVE_INTERVAL_MS * 1000L * 2) el = WAVE_INTERVAL_MS * 1000L;   // секунда не началась — без импульса
+      // новая секунда: волна назначает импульсы лампам по очереди
+      if (seq != lastSeq) {
+        lastSeq = seq;
+        if (wave && wanted) {
+          bool rtl = waveRtlFor(mode, sec);
+          for (byte i = 0; i < 6; i++) {
+            if (pending[i]) {   // импульс прошлой волны не успел прийти (очень длинный шаг) — сразу
+              tubeAnimTrigger(tube[i], now);
+              if (sync) memcpy(shown[i], digit[i], sizeof(shown[i]));
+            }
+            pendingAt[i] = secUs + (uint32_t)waveIndex(i, rtl) * p.stepUs;
+            pending[i] = true;
+          }
+        }
+      }
       for (byte i = 0; i < 6; i++) {
-        uint32_t lvl = waveTubeLevelQ15(i, el, rtl, prevRtl, wp);
-        lvl = 32768 - (((32768 - lvl) * (uint32_t)k) >> 15);
+        if (pending[i] && (int32_t)(now - pendingAt[i]) >= 0) {
+          pending[i] = false;
+          tubeAnimTrigger(tube[i], pendingAt[i]);                        // точное время прихода волны
+          if (sync) memcpy(shown[i], digit[i], sizeof(shown[i]));      // цифра меняется вместе с волной
+        }
+        bool changed = !sameWords(shown[i], digit[i]);
+        if (mode == BANIM_CHANGED_DIGITS && wanted && changed) tubeAnimTrigger(tube[i], now);   // вспышка
+        if (!sync && changed) memcpy(shown[i], digit[i], sizeof(shown[i]));   // без синхронизации — сразу
+        uint32_t lvl = tubeAnimUpdate(tube[i], now, p);
+        lvl = 32768 - (((32768 - lvl) * (uint32_t)k) >> 15);   // плавный вход / выход
         onUs[i] = (lvl * NPWM_PERIOD_US) >> 15;
       }
     }
-    // какие лампы горят в этот момент кадра
+    // ---- какие лампы горят в этот момент кадра ----
     uint32_t t = micros() - frameStart;
     uint32_t w[NIXIE_WORDS];
     for (byte j = 0; j < NIXIE_WORDS; j++) w[j] = ex[j];
     uint32_t next = NPWM_PERIOD_US;
     for (byte i = 0; i < 6; i++) {
       if (onUs[i] >= NPWM_PERIOD_US || onUs[i] > t + NPWM_MERGE_US) {
-        for (byte j = 0; j < NIXIE_WORDS; j++) w[j] |= tw[i][j];
+        for (byte j = 0; j < NIXIE_WORDS; j++) w[j] |= shown[i][j] | dots[i][j];
         if (onUs[i] < next) next = onUs[i];
       }
     }
-    if (!haveLast || memcmp(w, last, sizeof(w))) {
+    if (!haveLast || !sameWords(w, last)) {
       nixieWrite(w, NPWM_SPI_HZ);
       memcpy(last, w, sizeof(w));
       haveLast = true;
     }
-    npwmArm((int32_t)(frameStart + next - micros()));
+    dueAt = frameStart + next;
+    wait = npwmArm((int32_t)(dueAt - micros()));
+    if (!wait) ulTaskNotifyTake(pdTRUE, 0);   // сбросить возможное уведомление от прошлого будильника
   }
+}
+
+// Вызывать вокруг записи во флеш (из любой задачи). Задача ШИМ приоритетнее loop1 на том же ядре,
+// поэтому удержание наступает сразу; ожидание — не больше 20 мс.
+void npwmHoldBegin()
+{
+  if (!npwmActive || !npwmTaskHandle) return;
+  npwmHoldReq = true;
+  xTaskNotifyGive(npwmTaskHandle);
+  for (byte i = 0; i < 20 && !npwmHolding && npwmActive; i++) vTaskDelay(1);
+}
+
+void npwmHoldEnd()
+{
+  if (!npwmHoldReq) return;
+  npwmHoldReq = false;
+  if (npwmTaskHandle) xTaskNotifyGive(npwmTaskHandle);
 }
 
 void npwmInit()
 {
+  banimParams.lutPowerX10 = 0;
   npwmTimer = timerBegin(0, 80, true);   // 1 мкс
   timerAttachInterrupt(npwmTimer, &npwmIsr, true);
-  xTaskCreatePinnedToCore(npwmTask, "npwm", 3072, NULL, 5, &npwmTaskHandle, 1);
+  xTaskCreatePinnedToCore(npwmTask, "npwm", 4096, NULL, 5, &npwmTaskHandle, 1);
 }
+#else
+void npwmHoldBegin() {}   // IV-13 / IV-20: программного ШИМ нет
+void npwmHoldEnd() {}
 #endif

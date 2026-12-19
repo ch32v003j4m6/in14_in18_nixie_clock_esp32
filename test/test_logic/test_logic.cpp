@@ -149,57 +149,110 @@ void test_timezones() {
   TEST_ASSERT_EQUAL_STRING("UTC+0", s);
 }
 
-void test_wave() {
-  const WaveParams p = waveParams(WAVE_MIN_BRIGHTNESS, WAVE_ATTACK_MS, WAVE_DECAY_MS, WAVE_STEP_MS);
-  const uint16_t MINQ = 8192;   // 25 %
-  TEST_ASSERT_EQUAL_UINT16(MINQ, p.minQ15);
-  // интенсивность: 0 до прихода, плавно до 1 за ATTACK, плавно до 0 за DECAY
-  TEST_ASSERT_EQUAL_UINT16(0, waveIntensityQ15(-1, p));
-  TEST_ASSERT_EQUAL_UINT16(0, waveIntensityQ15(0, p));
-  TEST_ASSERT_EQUAL_UINT16(32768, waveIntensityQ15(WAVE_ATTACK_MS * 1000, p));
-  TEST_ASSERT_EQUAL_UINT16(0, waveIntensityQ15((WAVE_ATTACK_MS + WAVE_DECAY_MS) * 1000, p));
-  uint16_t prev = 0;
-  int maxJump = 0;
-  for (int32_t t = 0; t <= (WAVE_ATTACK_MS + WAVE_DECAY_MS) * 1000 + 5000; t += 100) {
-    uint16_t v = waveIntensityQ15(t, p);
-    if (t <= WAVE_ATTACK_MS * 1000) TEST_ASSERT_TRUE(v >= prev);   // разгорание
-    else TEST_ASSERT_TRUE(v <= prev);                              // затухание
-    int j = abs((int)v - (int)prev);
-    if (j > maxJump) maxJump = j;
+static BrightAnimParams bap;
+
+static void defaultBap() {
+  bap.lutPowerX10 = 0;
+  brightAnimSetParams(bap, BANIM_BASE_BRIGHTNESS, BANIM_PEAK_BRIGHTNESS, BANIM_ATTACK_TIME_MS,
+                      BANIM_DECAY_TIME_MS, BANIM_WAVE_STEP_MS, BANIM_DECAY_POWER_X10);
+}
+
+void test_bright_anim_curves() {
+  defaultBap();
+  TEST_ASSERT_EQUAL_UINT16(8192, bap.baseQ15);    // 25 %
+  TEST_ASSERT_EQUAL_UINT16(32768, bap.peakQ15);   // 100 %
+  TEST_ASSERT_EQUAL_UINT32(0, smoothstepQ15(0));
+  TEST_ASSERT_EQUAL_UINT32(16384, smoothstepQ15(16384));
+  TEST_ASSERT_EQUAL_UINT32(32768, smoothstepQ15(32768));
+  TEST_ASSERT_EQUAL_UINT32(32768, decayCurveQ15(0, bap));
+  TEST_ASSERT_INT_WITHIN(2, 8192, decayCurveQ15(16384, bap));   // (1 − 0,5)² = 0,25
+  TEST_ASSERT_EQUAL_UINT32(0, decayCurveQ15(32768, bap));
+  // другая степень — таблица перестраивается
+  brightAnimSetParams(bap, 25, 100, 35, 950, 90, 30);
+  TEST_ASSERT_INT_WITHIN(2, 4096, decayCurveQ15(16384, bap));   // 0,5³
+  // пределы
+  brightAnimSetParams(bap, 200, 10, 35, 950, 90, 99);
+  TEST_ASSERT_EQUAL_UINT16(29491, bap.baseQ15);   // фон не выше 90 %
+  TEST_ASSERT_EQUAL_UINT16(bap.baseQ15, bap.peakQ15);   // пик не ниже фона
+  TEST_ASSERT_EQUAL_UINT8(BANIM_POWER_MAX_X10, bap.lutPowerX10);
+}
+
+void test_bright_anim_pulse() {
+  defaultBap();
+  TubeAnim a;
+  tubeAnimReset(a, bap);
+  TEST_ASSERT_EQUAL_UINT16(bap.baseQ15, tubeAnimUpdate(a, 1000, bap));
+  const uint32_t T0 = 100000, A = BANIM_ATTACK_TIME_MS * 1000, D = BANIM_DECAY_TIME_MS * 1000;
+  tubeAnimTrigger(a, T0);
+  uint16_t prev = tubeAnimUpdate(a, T0, bap);
+  TEST_ASSERT_EQUAL_UINT16(bap.baseQ15, prev);   // разгорание с текущей яркости, без скачка
+  for (uint32_t t = T0 + 1000; t <= T0 + A + D + 10000; t += 1000) {
+    uint16_t v = tubeAnimUpdate(a, t, bap);
+    if (t <= T0 + A) TEST_ASSERT_TRUE(v >= prev);
+    else TEST_ASSERT_TRUE(v <= prev);
+    TEST_ASSERT_TRUE(v >= bap.baseQ15 && v <= bap.peakQ15);
     prev = v;
   }
-  TEST_ASSERT_TRUE(maxJump < 32768 / 90);   // за 0,1 мс — меньше 1/90: без ступенек
-  // формулы: середина разгорания 1 − 0,5³ = 0,875, середина затухания 0,5² = 0,25
-  TEST_ASSERT_INT_WITHIN(40, 28672, waveIntensityQ15(WAVE_ATTACK_MS * 500, p));
-  TEST_ASSERT_INT_WITHIN(40, 8192, waveIntensityQ15(WAVE_ATTACK_MS * 1000 + WAVE_DECAY_MS * 500, p));
+  TEST_ASSERT_EQUAL_UINT16(bap.baseQ15, prev);   // затухло до фона
+  TEST_ASSERT_EQUAL(TUBE_IDLE, a.state);
+  // пик — в конце разгорания
+  tubeAnimTrigger(a, T0);
+  TEST_ASSERT_EQUAL_UINT16(bap.peakQ15, tubeAnimUpdate(a, T0 + A, bap));
+  // середина затухания: фон + (пик − фон) · 0,25
+  TEST_ASSERT_INT_WITHIN(20, 8192 + (32768 - 8192) / 4, tubeAnimUpdate(a, T0 + A + D / 2, bap));
+}
 
-  for (int dir = 0; dir < 2; dir++) {
-    for (int32_t t = 0; t < WAVE_INTERVAL_MS * 1000; t += WAVE_UPDATE_MS * 1000)
-      for (int i = 0; i < 6; i++) {
-        uint16_t l = waveTubeLevelQ15(i, t, dir, !dir, p);
-        TEST_ASSERT_TRUE(l >= MINQ && l <= 32768);   // не гаснет полностью
-      }
-    for (int i = 0; i < 6; i++)   // к концу секунды шлейф погас
-      TEST_ASSERT_EQUAL_UINT16(MINQ, waveTubeLevelQ15(i, WAVE_INTERVAL_MS * 1000 - 1, dir, !dir, p));
-  }
-  int32_t peak = WAVE_ATTACK_MS * 1000;
-  TEST_ASSERT_EQUAL_UINT16(32768, waveTubeLevelQ15(0, peak, false, true, p));
-  TEST_ASSERT_EQUAL_UINT16(MINQ, waveTubeLevelQ15(5, peak, false, true, p));
-  TEST_ASSERT_EQUAL_UINT16(32768, waveTubeLevelQ15(5, peak, true, false, p));
-  int32_t p2 = 2 * WAVE_STEP_MS * 1000 + peak;   // шлейф за головой
-  uint16_t l0 = waveTubeLevelQ15(0, p2, false, true, p), l1 = waveTubeLevelQ15(1, p2, false, true, p);
-  TEST_ASSERT_TRUE(l1 > l0 && l0 > MINQ);
+void test_bright_anim_retrigger() {
+  defaultBap();
+  TubeAnim a;
+  tubeAnimReset(a, bap);
+  tubeAnimTrigger(a, 0);
+  uint16_t before = tubeAnimUpdate(a, 300000, bap);   // идёт затухание
+  TEST_ASSERT_TRUE(before > bap.baseQ15 && before < bap.peakQ15);
+  tubeAnimTrigger(a, 300000);                         // новый импульс — с текущей яркости
+  TEST_ASSERT_EQUAL_UINT16(before, a.start);
+  TEST_ASSERT_EQUAL_UINT16(before, tubeAnimUpdate(a, 300000, bap));
+  TEST_ASSERT_TRUE(tubeAnimUpdate(a, 310000, bap) > before);
+}
 
-  // длинное затухание: шлейф переходит в следующую секунду без скачка
-  const WaveParams lp = waveParams(10, 50, 2000, 100);
-  for (int i = 0; i < 6; i++) {
-    uint16_t end = waveTubeLevelQ15(i, WAVE_INTERVAL_MS * 1000 - 1, false, true, lp);
-    uint16_t start = waveTubeLevelQ15(i, 0, true, false, lp);
-    TEST_ASSERT_INT_WITHIN(100, end, start);
+// «Туда-обратно» 4 секунды с шагом 1 мс: лампы не гаснут ниже фона, не скачут, хвост тянется
+void test_bright_anim_ping_pong() {
+  defaultBap();
+  TubeAnim t[6];
+  for (int i = 0; i < 6; i++) tubeAnimReset(t[i], bap);
+  uint16_t prev[6];
+  for (int i = 0; i < 6; i++) prev[i] = bap.baseQ15;
+  int maxUp = 0, maxDown = 0;
+  bool overlap = false;
+  for (uint32_t ms = 0; ms < 4000; ms++) {
+    uint32_t us = ms * 1000;
+    int sec = 1 + ms / 1000;   // начинаем с нечётной секунды
+    bool rtl = waveRtlFor(BANIM_WAVE_PING_PONG, sec);
+    uint32_t inSec = ms % 1000;
+    for (int i = 0; i < 6; i++)
+      if (inSec == (uint32_t)waveIndex(i, rtl) * BANIM_WAVE_STEP_MS) tubeAnimTrigger(t[i], us);
+    int lit = 0;
+    for (int i = 0; i < 6; i++) {
+      uint16_t v = tubeAnimUpdate(t[i], us, bap);
+      TEST_ASSERT_TRUE(v >= bap.baseQ15 && v <= bap.peakQ15);
+      int d = (int)v - (int)prev[i];
+      if (d > maxUp) maxUp = d;
+      if (-d > maxDown) maxDown = -d;
+      if (v > bap.baseQ15 + 3000) lit++;
+      prev[i] = v;
+    }
+    if (lit >= 3) overlap = true;   // несколько ламп одновременно в разной фазе — шлейф
   }
-  // пределы
-  TEST_ASSERT_EQUAL_UINT16(29491, waveParams(200, 30, 600, 60).minQ15);   // не выше 90 %
-  TEST_ASSERT_EQUAL_UINT16(0, waveParams(0, 30, 600, 60).minQ15);
+  TEST_ASSERT_TRUE(maxUp < 32768 * 5 / 100);     // разгорание за 1 мс — меньше 5 %
+  TEST_ASSERT_TRUE(maxDown < 32768 / 100);       // затухание за 1 мс — меньше 1 %
+  TEST_ASSERT_TRUE(overlap);
+  // направление: нечётная секунда 0 → 5, чётная 5 → 0
+  TEST_ASSERT_FALSE(waveRtlFor(BANIM_WAVE_PING_PONG, 1));
+  TEST_ASSERT_TRUE(waveRtlFor(BANIM_WAVE_PING_PONG, 2));
+  TEST_ASSERT_TRUE(waveRtlFor(BANIM_WAVE_RTL, 1));
+  TEST_ASSERT_FALSE(waveRtlFor(BANIM_WAVE_LTR, 2));
+  TEST_ASSERT_EQUAL_UINT8(0, waveIndex(5, true));
+  TEST_ASSERT_EQUAL_UINT8(5, waveIndex(5, false));
 }
 
 void test_volume() {
@@ -227,7 +280,10 @@ int main(int, char**) {
   RUN_TEST(test_levels);
   RUN_TEST(test_led_lum);
   RUN_TEST(test_timezones);
-  RUN_TEST(test_wave);
+  RUN_TEST(test_bright_anim_curves);
+  RUN_TEST(test_bright_anim_pulse);
+  RUN_TEST(test_bright_anim_retrigger);
+  RUN_TEST(test_bright_anim_ping_pong);
   RUN_TEST(test_volume);
   return UNITY_END();
 }

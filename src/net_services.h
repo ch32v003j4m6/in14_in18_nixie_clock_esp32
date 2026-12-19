@@ -233,7 +233,7 @@ void narodmonUpdate(bool force)
 
   if (mydata.nrd_sens_count != n) {   // запоминаем число датчиков: по нему при загрузке проверяются слоты автопоказа
     mydata.nrd_sens_count = n;
-    fd.update();
+    settingsChanged();
   }
   log_add('I', "Narodmon: %d sensors on device %s", n, mydata.NarodmoonID);
   narodmonTimer.setInterval(NARODMON_UPDATE_INTERVAL);

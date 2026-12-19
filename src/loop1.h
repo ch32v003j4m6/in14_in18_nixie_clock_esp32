@@ -86,12 +86,12 @@ void prepareDisplayTarget(byte targetDisplay)
   while (1) {
     ArduinoOTA.handle();
     ui.tick();
-    fd.tick();
+    settingsTick();
     if (repart_request) {   // переразметка флеша с вкладки «Инфо» (repart.h)
       repart_request = false;
       delay(500);           // дать странице получить ответ
       ui.tick();
-      fd.updateNow();
+      settingsWriteNow();
       repartRun();          // при успехе перезагружает часы
     }
 
@@ -117,10 +117,11 @@ void prepareDisplayTarget(byte targetDisplay)
 
 #ifdef NIXIE_PWM
     {
-      // «Волна»: только в режиме времени; вход и выход плавные (npwmTask)
+      // анимация яркости ламп (эффект цифр «Анимация яркости», режим — mydata.anim_mode):
+      // только в режиме времени; вход и выход плавные (npwmTask)
       bool want = effects == 4 && displayState == MODE_TIME && display == 0 && timeon &&
                   !clean_active && !offtime_active && !mydata.ap_mode;
-      waveWanted = want;
+      banimWanted = want;
       if (want && !npwmActive) {
         npwmActive = true;
         xTaskNotifyGive(npwmTaskHandle);
@@ -148,7 +149,7 @@ void prepareDisplayTarget(byte targetDisplay)
 
   if (mydata.reboot_enable && time_synced && hour == mydata.reboot_hour && minute == mydata.reboot_minute && second == 0) {
     log_add('I', "Scheduled reboot");
-    fd.updateNow();
+    settingsWriteNow();
     delay(100);
     ESP.restart();
   }
@@ -295,11 +296,15 @@ void prepareDisplayTarget(byte targetDisplay)
   }
   if (ticks > 0) {
 #ifdef NIXIE_PWM
-    portENTER_CRITICAL(&npwmMux);   // «Волна» стартует с началом секунды
-    waveSecUs = micros();
-    waveRtlPrev = waveRtl;
-    waveRtl = mydata.wave_dir == 0 ? (second & 0x01) : (mydata.wave_dir == 2);
+    portENTER_CRITICAL(&npwmMux);   // волна стартует с началом секунды
+    banimSecUs = micros();
+    banimSecond = second;
+    banimSecSeq++;
     portEXIT_CRITICAL(&npwmMux);
+    if (second == 0 && npwmActive && (npwmLateMax > 1500 || npwmTimeouts)) {   // раз в минуту, если были сбои
+      log_add('W', "NPWM: late max %u us at :%02u, lost alarms %u", (unsigned)npwmLateMax, (unsigned)npwmLateSec, (unsigned)npwmTimeouts);
+    }
+    if (second == 0) { npwmLateMax = 0; npwmTimeouts = 0; }
 #endif
 
     if (display == 0 && timeon) {

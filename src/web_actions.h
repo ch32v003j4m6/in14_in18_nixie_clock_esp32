@@ -46,7 +46,7 @@ void action(GyverPortal& ui) {
     if (oldPass == String(webPass) && newPass.length() > 0 && newPass.length() <= 31) {
       newPass.toCharArray(webPass, sizeof(webPass));
       strcpy(mydata.webPass, webPass);
-      fd.updateNow();
+      settingsWriteNow();
       ArduinoOTA.setPassword(webPass);   // он же — пароль прошивки по сети
       log_add('I', "Web password changed");
     } else {
@@ -57,7 +57,7 @@ void action(GyverPortal& ui) {
   
   if (ui.click()) {
     if (ui.click("rst")) {
-      fd.updateNow();   // настройки пишутся с задержкой — сохранить перед перезагрузкой
+      settingsWriteNow();   // настройки пишутся с задержкой — сохранить перед перезагрузкой
       ESP.restart();
     }
     if (ui.click("sntp_btn")) ntp_request = true;   // синхронизирует networkTask
@@ -85,7 +85,7 @@ void action(GyverPortal& ui) {
       // сохранить и перезагрузиться: при загрузке часы подключатся к сети, а если не выйдет —
       // снова поднимут точку доступа (раньше при неверном пароле часы оставались без сети и без точки)
       mydata.ap_mode = false;
-      fd.updateNow();
+      settingsWriteNow();
       delay(100);
       ESP.restart();
     }
@@ -145,11 +145,15 @@ void action(GyverPortal& ui) {
   }
   clickClamp("anim_change", mydata.anim_change, 0, DIGIT_EFFECTS);
 #ifdef NIXIE_PWM
-  clickClamp("wave_min", mydata.wave_min, 0, WAVE_MIN_LIMIT);
-  clickClamp("wave_attack", mydata.wave_attack, WAVE_ATTACK_LIM_LO, WAVE_ATTACK_LIM_HI);
-  clickClamp("wave_decay", mydata.wave_decay, WAVE_DECAY_LIM_LO, WAVE_DECAY_LIM_HI);
-  clickClamp("wave_step", mydata.wave_step, WAVE_STEP_LIM_LO, WAVE_STEP_LIM_HI);
-  clickClamp("wave_dir", mydata.wave_dir, 0, 2);
+  clickClamp("anim_mode", mydata.anim_mode, 0, BANIM_MODES - 1);
+  clickClamp("wave_min", mydata.wave_min, 0, BANIM_BASE_MAX);
+  if (clickClamp("anim_peak", mydata.anim_peak, 10, 100) && mydata.anim_peak < mydata.wave_min) mydata.anim_peak = mydata.wave_min;
+  clickClamp("wave_attack", mydata.wave_attack, BANIM_ATTACK_MIN, BANIM_ATTACK_MAX);
+  clickClamp("wave_decay", mydata.wave_decay, BANIM_DECAY_MIN, BANIM_DECAY_MAX);
+  clickClamp("wave_step", mydata.wave_step, BANIM_STEP_MIN, BANIM_STEP_MAX);
+  if (ui.click("anim_power")) mydata.anim_power = (byte)constrain((long)(ui.getFloat("anim_power") * 10.0f + 0.5f), BANIM_POWER_MIN_X10, BANIM_POWER_MAX_X10);
+  if (ui.click("anim_sync")) mydata.anim_sync = ui.getBool("anim_sync");
+  if (ui.click("anim_sensor")) mydata.anim_sensor = ui.getBool("anim_sensor");
   if (ui.click("wave_def")) waveDefaults();
 #endif
   if (ui.clickInt("anim_by_mode", mydata.anim_by_mode));
@@ -255,7 +259,7 @@ void action(GyverPortal& ui) {
   if (ui.click("buzzer_interval")) mydata.buzzer_interval = buzzerIdxToInterval(ui.getInt("buzzer_interval"));
   clickClamp("buzzer_duration", mydata.buzzer_duration, 50, 2000);
   clickClamp("buzzer_volume", mydata.buzzer_volume, 0, 100);
-    fd.update();   // запись во флеш через несколько секунд (fd.tick в loop1), а не на каждый шаг ползунка
+    settingsChanged();   // запись во флеш через несколько секунд (settingsTick в loop1), а не на каждый шаг ползунка
   }
   if (ui.update()) {
     if (ui.update("lg")) ui.answer(mydata.ssid);
