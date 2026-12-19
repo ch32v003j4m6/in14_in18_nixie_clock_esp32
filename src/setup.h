@@ -164,6 +164,10 @@ bool sanitizeSettings()
 #undef TERM
   if (mydata.GMT < -12 || mydata.GMT > 12) { mydata.GMT = 7; changed = true; }
   if (mydata.lng > 1) { mydata.lng = 0; changed = true; }
+  if (mydata.ntp_sync_interval < 10 || mydata.ntp_sync_interval > 1440) {   // 0 — запрос к NTP-серверу каждую секунду
+    mydata.ntp_sync_interval = mydata.ntp_sync_interval ? constrain(mydata.ntp_sync_interval, 10, 1440) : 60;
+    changed = true;
+  }
   if (mydata.nrd_sens_count > NAROD_MAX) { mydata.nrd_sens_count = NAROD_MAX; changed = true; }
   if (mydata.bright_levels < 2 || mydata.bright_levels > BRIGHT_MAX_LEVELS) { setBrightDefaults(); changed = true; }
   if (mydata.bright_auto > 1) { mydata.bright_auto = 1; changed = true; }
@@ -192,14 +196,6 @@ void setup()
   OwmUpdateTimer.stop();
   CoinUpdateTimer.stop();
   
-  if (mydata.ntp_sync_enable == true && mydata.ntp_sync_interval == 0) {
-    mydata.ntp_sync_enable = true;
-    mydata.ntp_sync_interval = 60;
-  }
-  if (mydata.ntp_sync_enable) {
-    NtpSyncTimer.setInterval(mydata.ntp_sync_interval * 60000UL);
-    NtpSyncTimer.start();
-  }
 memset(log_entries, 0, sizeof(log_entries));
   log_write_idx = 0;
   log_count = 0;
@@ -208,27 +204,29 @@ memset(log_entries, 0, sizeof(log_entries));
   LittleFS.begin(FORMAT_LITTLEFS_IF_FAILED);
   log_add('I', "LittleFS mounted");
 
-  // migrate password from /webpass.txt if present
-  if (LittleFS.exists("/webpass.txt")) {
-    File f = LittleFS.open("/webpass.txt", "r");
-    if (f) {
-      String pass = f.readStringUntil('\n');
-      f.close();
-      pass.trim();
-      if (pass.length() > 0) {
-        pass.toCharArray(mydata.webPass, sizeof(mydata.webPass));
-        log_add('I', "Migrated password from /webpass.txt: %s", mydata.webPass);
-      }
-      LittleFS.remove("/webpass.txt");
-    }
-  }
-
   loadLegacyIV13();
   fd.addWithoutWipe(true);
   FDstat_t stat = fd.read();
   applyLegacyIV13();
   bool settingsChanged = migrateSettings();
   if (sanitizeSettings()) settingsChanged = true;
+  bool freshSettings = (stat != FD_READ && stat != FD_ADD);
+
+  // пароль из /webpass.txt (старые версии) — после чтения настроек, иначе fd.read() его затрёт
+  if (LittleFS.exists("/webpass.txt")) {
+    File f = LittleFS.open("/webpass.txt", "r");
+    if (f) {
+      String pass = f.readStringUntil('\n');
+      f.close();
+      pass.trim();
+      if (pass.length() > 0 && pass.length() < sizeof(mydata.webPass)) {
+        strlcpy(mydata.webPass, pass.c_str(), sizeof(mydata.webPass));
+        settingsChanged = true;
+        log_add('I', "Web password migrated from /webpass.txt");
+      }
+      LittleFS.remove("/webpass.txt");
+    }
+  }
   if (stat != FD_READ && stat != FD_ADD) {
     log_add('W', "Settings read: %d, using defaults", stat);
     Serial.println("Using default settings");
@@ -238,17 +236,15 @@ memset(log_entries, 0, sizeof(log_entries));
   }
   if (mydata.webPass[0] == '\0') strcpy(mydata.webPass, "admin");
   strcpy(webPass, mydata.webPass);
-  ui.disableAuth();
-  log_add('I', "Web auth enabled, current password: %s", webPass);
+  ui.disableAuth();   // вход — своя форма и cookie сессии (webui.h), не HTTP Basic
+  log_add('I', "Web auth enabled");
 
-  if (mydata.ssid[0] == '\0') {
-    if (stat != FD_READ && stat != FD_ADD) {
-      strcpy(mydata.ssid, "WAY");
-      strlcpy(mydata.wifi_pass, "lukjanow", sizeof(mydata.wifi_pass));
-    }
-  }
   if (mydata.NTPserver[0] == '\0') strcpy(mydata.NTPserver, "pool.ntp.org");
-  if (mydata.GMT == 0) mydata.GMT = 7;
+  // значения по умолчанию только для новых настроек: GMT+0 и конец отключения 00:00 — допустимый выбор
+  if (freshSettings) {
+    mydata.GMT = 7;
+    if (mydata.offtime_end_h == 0 && mydata.offtime_end_m == 0) mydata.offtime_end_h = 8;
+  }
   if (mydata.autoshow_slots == 0) {
     mydata.autoshow_slots = 3;
     mydata.autoshow_min = 10;
@@ -259,8 +255,6 @@ memset(log_entries, 0, sizeof(log_entries));
     mydata.autoshow_select[2] = 2;
     mydata.autoshow_select[3] = 3;
   }
-  if (!mydata.autoshow_switch) mydata.autoshow_switch = true;
-  if (mydata.offtime_end_h == 0 && mydata.offtime_end_m == 0) mydata.offtime_end_h = 8;
   if (mydata.buzzer_interval != 5 && mydata.buzzer_interval != 10 && mydata.buzzer_interval != 30 && mydata.buzzer_interval != 60) mydata.buzzer_interval = 5;
   if (mydata.buzzer_duration == 0 || mydata.buzzer_duration > 2000) mydata.buzzer_duration = 150;
   if (mydata.buzzer_volume == 0) mydata.buzzer_volume = 100;
@@ -312,9 +306,14 @@ memset(log_entries, 0, sizeof(log_entries));
 
   ui.attachBuild(build);
   ui.attach(action);
-  ui.uploadAuto(true);
-  ui.enableOTA();
-  ui.downloadAuto(true);
+  // файлы и прошивка — только после входа: автоматические скачивание/загрузка/удаление GyverPortal
+  // работают до action() и пароль не проверяют. Скачивание и загрузку обрабатывает action(),
+  // прошивку — свой обработчик /GP_OTAupload (webui.h)
+  ui.uploadAuto(false);
+  ui.downloadAuto(false);
+  ui.deleteAuto(false);
+  ui.renameAuto(false);
+  setupWebSecurity();
   ui.start();
 
   pinMode(HSPI_SS, OUTPUT);
@@ -362,7 +361,6 @@ memset(log_entries, 0, sizeof(log_entries));
   hour = 23;
   minute = 22;
   second = 00;
-  oldminute = minute;
   if (mydata.anim_change_sec == 0) mydata.anim_change_sec = 30;
 
   if (WiFi.status() == WL_CONNECTED) {
@@ -371,22 +369,16 @@ memset(log_entries, 0, sizeof(log_entries));
   } else {
     log_add('W', "WiFi not connected, skipping NTP init");
   }
+  NtpSyncTimer.setInterval(mydata.ntp_sync_interval * 60000UL);
   NtpSyncTimer.start();
   SwitchDisplayTimer.stop();
 
-  if (WiFi.status() == WL_CONNECTED) {
-    log_add('I', "OWM init update");
-    if (strlen(mydata.owMapApiKey) > 0 && strlen(mydata.owCity) > 0) getTemp2(0);
-  }
-  log_add('I', "Narodmon init update");
-  narodmonUpdate();
+  // погода, курсы и narodmon — первым проходом networkTask, загрузка их не ждёт
   rebuildSensorsAutoShowSelect();
   log_add('I', "Sensor select list initialized: len=%d", SensorsAutoShowSelect2.length());
   OwmUpdateTimer.start();
   log_add('I', "Init complete, HW: %d/%d, disp=%d", hour, minute, display);
 
-  if (TempValue == 0 && optemperature != 0) TempValue = optemperature;
-  if (WiFi.status() == WL_CONNECTED) updateCryptoRates();
   CoinUpdateTimer.start();
 
   SwitchDisplayTimer.stop();
@@ -418,7 +410,7 @@ memset(log_entries, 0, sizeof(log_entries));
   xTaskCreatePinnedToCore (
     networkTask,
     "network",
-    8192,
+    12288,   // TLS + разбор JSON
     NULL,
     0,
     NULL,

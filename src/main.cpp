@@ -15,7 +15,8 @@ void md5(char * apimd5) {
 String httpGETRequest(const char * serverName) {
   WiFiClientSecure client;
   client.setInsecure();
-  client.setTimeout(3000);
+  client.setTimeout(5);            // у WiFiClientSecure — в секундах
+  client.setHandshakeTimeout(8);   // по умолчанию 120 с
   HTTPClient http;
   http.begin(client, serverName);
   http.setTimeout(3000);
@@ -30,10 +31,6 @@ String httpGETRequest(const char * serverName) {
   http.end();
   log_add('D', "HTTP %dms %s", millis() - t, serverName);
   return payload;
-}
-
-void ValueTempUpdate() {
-  TempValue = optemperature;
 }
 
 #include <getTemp.h>

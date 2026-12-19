@@ -98,6 +98,125 @@ void narodTable(bool live) {
   GP.SEND(F("</table>"));
 }
 
+// ---------- Вход в веб-интерфейс ----------
+// У каждого браузера своя сессия: после входа он получает случайный токен в cookie (nxs).
+// Раньше вход был общим флагом — после входа владельца страница открывалась с любого устройства в сети.
+#define WEB_SESSIONS 4
+#define WEB_SESSION_TTL (30UL * 24 * 3600 * 1000)   // 30 дней без обращений
+struct WebSession {
+  char tok[17];
+  uint32_t last;
+};
+WebSession webSessions[WEB_SESSIONS];
+byte webLoginFails = 0;
+uint32_t webLoginBlockUntil = 0;
+
+String sessionCookie() {
+  if (!ui.server.hasHeader("Cookie")) return "";
+  String c = ui.server.header("Cookie");
+  int p = c.indexOf("nxs=");
+  if (p < 0) return "";
+  return c.substring(p + 4, p + 4 + 16);
+}
+
+bool sessionValid() {
+  String t = sessionCookie();
+  if (t.length() != 16) return false;
+  uint32_t now = millis();
+  for (byte i = 0; i < WEB_SESSIONS; i++) {
+    WebSession& s = webSessions[i];
+    if (s.tok[0] && t.equals(s.tok)) {
+      if (now - s.last > WEB_SESSION_TTL) {
+        s.tok[0] = 0;
+        return false;
+      }
+      s.last = now;
+      return true;
+    }
+  }
+  return false;
+}
+
+void sessionCreate() {
+  uint32_t now = millis();
+  byte slot = 0;
+  for (byte i = 0; i < WEB_SESSIONS; i++) {
+    if (!webSessions[i].tok[0]) { slot = i; break; }
+    if (now - webSessions[i].last > now - webSessions[slot].last) slot = i;   // самая давняя
+  }
+  snprintf(webSessions[slot].tok, sizeof(webSessions[slot].tok), "%08lx%08lx",
+           (unsigned long)esp_random(), (unsigned long)esp_random());
+  webSessions[slot].last = now;
+  ui.server.sendHeader("Set-Cookie", String("nxs=") + webSessions[slot].tok + "; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict");
+}
+
+void sessionDrop() {
+  String t = sessionCookie();
+  for (byte i = 0; i < WEB_SESSIONS; i++)
+    if (webSessions[i].tok[0] && t.equals(webSessions[i].tok)) webSessions[i].tok[0] = 0;
+  ui.server.sendHeader("Set-Cookie", "nxs=; Path=/; Max-Age=0");
+}
+
+// Прошивка через вкладку «Прошивка»: свой обработчик вместо встроенного в GyverPortal,
+// который принимает файл без проверки входа
+bool webOtaAllowed = false;
+
+void webOtaUpload() {
+  HTTPUpload& u = ui.server.upload();
+  if (u.status == UPLOAD_FILE_START) {
+    webOtaAllowed = sessionValid() && (u.name == "firmware" || u.name == "filesystem") && u.filename.endsWith(".bin");
+    if (!webOtaAllowed) {
+      log_add('W', "Web OTA rejected (login required or not a .bin)");
+      return;
+    }
+    bool fs = u.name == "filesystem";
+    fd.updateNow();   // сохранить отложенные изменения настроек до перезагрузки
+    if (fs) LittleFS.end();
+    if (Update.begin(UPDATE_SIZE_UNKNOWN, fs ? U_SPIFFS : U_FLASH)) log_add('I', "Web OTA %s start", fs ? "filesystem" : "firmware");
+    else log_add('W', "Web OTA begin failed: %s", Update.errorString());
+    return;
+  }
+  if (!webOtaAllowed) return;
+  if (u.status == UPLOAD_FILE_WRITE) {
+    if (!Update.hasError()) Update.write(u.buf, u.currentSize);
+  } else if (u.status == UPLOAD_FILE_END) {
+    if (Update.end(true)) log_add('I', "Web OTA done, %u bytes", (unsigned)u.totalSize);
+    else log_add('W', "Web OTA failed: %s", Update.errorString());
+  } else if (u.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    webOtaAllowed = false;
+  }
+}
+
+void webOtaFinish() {
+  if (!webOtaAllowed) {
+    ui.server.send(403, "text/plain", "Forbidden: log in first");
+    return;
+  }
+  webOtaAllowed = false;
+  if (Update.hasError() || !Update.isFinished()) {
+    ui.server.send(500, "text/plain", String("Update error: ") + Update.errorString());
+    return;
+  }
+  ui.server.send(200, "text/html", F("<meta http-equiv='refresh' content='15; url=/'>OK, restarting..."));
+  delay(500);
+  ESP.restart();
+}
+
+void setupWebSecurity() {
+  static const char* hdrs[] = {"Cookie"};
+  ui.server.collectHeaders(hdrs, 1);
+  ui.server.on("/GP_OTAupload", HTTP_POST, webOtaFinish, webOtaUpload);
+}
+
+// Значение из веб-запроса в допустимых пределах (страница ограничивает их только в браузере)
+template <typename T>
+bool clickClamp(const char* name, T& v, long lo, long hi) {
+  if (!ui.click(name)) return false;
+  v = (T)constrain((long)ui.getInt(name), lo, hi);
+  return true;
+}
+
 void build() {
   GP.BUILD_BEGIN(500);
   GP.THEME(GP_DARK);
@@ -107,11 +226,7 @@ GP.THEME(GP_DARK);
   GP.PAGE_TITLE(PAGE_TITLE[mydata.lng]);
   GP.HR();
   GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct");
-  if (ui.uri("/logout")) {
-    webAuthOk = false;
-  }
-
-  if (!webAuthOk) {
+  if (!curReqAuth) {
     GP.BLOCK_THIN_BEGIN();
     GP.FORM_BEGIN("/login");
     M_BOX(GP_CENTER, GP.LABEL(WEB_LOGIN_TITLE[mydata.lng]););
@@ -235,12 +350,22 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
     GP.BLOCK_THIN_BEGIN();
     M_BOX(GP_CENTER, GP.LABEL("README.md"););
     GP.HR();
-    if (WiFi.status() == WL_CONNECTED && (readmeCache.length() == 0 || millis() - readmeFetchTime > 300000)) {
-      readmeCache = httpGETRequest("https://raw.githubusercontent.com/ch32v003j4m6/in14_in18_nixie_clock_esp32/main/README.md");
-      if (readmeCache.length() == 0) readmeCache = "Failed to fetch README from GitHub";
-      else readmeFetchTime = millis();
+    // README загружает networkTask: страница не ждёт GitHub и индикация не замирает
+    xSemaphoreTake(srcMutex, portMAX_DELAY);
+    bool have = readmeCache.length() > 0;
+    bool stale = !have || millis() - readmeFetchTime > (readmeOk ? 300000UL : 30000UL);
+    String txt = readmeCache;
+    xSemaphoreGive(srcMutex);
+    bool online = WiFi.status() == WL_CONNECTED;
+    if (stale && online) readme_request = true;
+    if (have) {
+      GP.LABEL(txt, "", GP_DEFAULT, 12, false, true);
+    } else if (online) {
+      GP.LABEL("Loading README...");
+      GP.SEND(F("<script>setTimeout(function(){location.reload()},3000)</script>"));
+    } else {
+      GP.LABEL("No internet connection");
     }
-    GP.LABEL(readmeCache, "", GP_DEFAULT, 12, false, true);
     GP.BLOCK_END();
 
   } else {
@@ -252,7 +377,7 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
     M_BOX(GP_LEFT, GP.LABEL("USD/RUB:"); GP.LABEL(" ", "usdrub"); GP.BREAK(););
     GP.BLOCK_END();
 
-    if (optemperature != 0) {
+    if (owm_valid) {
       GP.BLOCK_THIN_BEGIN();
       M_BOX(GP_CENTER, GP.LABEL(String("OpenWeatherMap: ") + mydata.owCity););
       GP.HR();
@@ -420,19 +545,45 @@ M_BOX(GP_LEFT, GP.LABEL(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, GP.
 }
 
 void action(GyverPortal& ui) {
+  curReqAuth = sessionValid();
+
+  // скачивание и загрузка файлов (setting.dat с паролями!) — только после входа
+  if (ui.download()) {
+    if (curReqAuth && LittleFS.exists(ui.uri())) ui.sendFile(ui.uri());
+    else ui.server.send(curReqAuth ? 404 : 403);
+    return;
+  }
+  if (ui.upload()) {
+    if (curReqAuth) ui.saveFile("/" + ui.fileName());
+    return;
+  }
+  if (ui.uploadEnd() || ui.uploadAbort()) return;
+
+  if (ui.uri("/logout")) {
+    sessionDrop();
+    curReqAuth = false;
+  }
+
   if (ui.form("/login")) {
     String pass = ui.arg("login_pass");
     pass.trim();
-    if (pass == String(webPass)) {
-      webAuthOk = true;
-      log_add('I', "Web login OK with pass: %s (expected: %s)", pass.c_str(), webPass);
+    bool blocked = (int32_t)(webLoginBlockUntil - millis()) > 0;
+    if (!blocked && pass.length() && pass == String(webPass)) {
+      sessionCreate();
+      curReqAuth = true;
+      webLoginFails = 0;
+      log_add('I', "Web login OK from %s", ui.server.client().remoteIP().toString().c_str());
     } else {
-      log_add('W', "Web login rejected: got=%s exp=%s", pass.c_str(), webPass);
+      if (!blocked && ++webLoginFails >= 5) {   // 5 ошибок подряд — пауза 30 с
+        webLoginFails = 0;
+        webLoginBlockUntil = millis() + 30000UL;
+      }
+      log_add('W', "Web login rejected from %s%s", ui.server.client().remoteIP().toString().c_str(), blocked ? " (blocked)" : "");
     }
     return;
   }
 
-  if (!webAuthOk) return;
+  if (!curReqAuth) return;
   
   if (ui.form("/change_pass")) {
     String oldPass = ui.getString("web_old_pass");
@@ -443,38 +594,47 @@ void action(GyverPortal& ui) {
       newPass.toCharArray(webPass, sizeof(webPass));
       strcpy(mydata.webPass, webPass);
       fd.updateNow();
-      log_add('I', "Web password changed to: %s", webPass);
+      ArduinoOTA.setPassword(webPass);   // он же — пароль прошивки по сети
+      log_add('I', "Web password changed");
     } else {
-      log_add('W', "Web password change rejected: old=%s exp=%s newlen=%d", 
-              oldPass.c_str(), webPass, newPass.length());
+      log_add('W', "Web password change rejected (newlen=%d)", newPass.length());
     }
     return;
   }
   
   if (ui.click()) {
-    if (ui.click("rst")) ESP.restart();
-    if (ui.click("sntp_btn")) ntp_request = true;   // синхронизирует networkTask
-    if (ui.click("op_btn")) {
-      if (strlen(mydata.owMapApiKey) > 0 && strlen(mydata.owCity) > 0) getTemp2(0);
+    if (ui.click("rst")) {
+      fd.updateNow();   // настройки пишутся с задержкой — сохранить перед перезагрузкой
+      ESP.restart();
     }
+    if (ui.click("sntp_btn")) ntp_request = true;   // синхронизирует networkTask
+    if (ui.click("op_btn")) owm_request = true;   // запрос в networkTask: строки погоды пишет только он
     if (ui.click("scan_btn")) {
+      // в списке на странице — имена без запятых и HTML-разметки, при выборе берётся настоящее имя
       WiFI_List = "";
+      scan_count = 0;
       int n = WiFi.scanNetworks();
-      for (int i = 0; i < n; ++i) {
-        WiFI_List += WiFi.SSID(i);
-        if (i < n - 1) WiFI_List += ",";
+      for (int i = 0; i < n && scan_count < SCAN_MAX; ++i) {
+        String s = WiFi.SSID(i);
+        if (!s.length()) continue;
+        scan_ssids[scan_count] = s;
+        char shown[33];
+        strlcpy(shown, s.c_str(), sizeof(shown));
+        cleanName(shown);
+        if (scan_count) WiFI_List += ",";
+        WiFI_List += shown;
+        scan_count++;
       }
       WiFi.scanDelete();
     }
     if (ui.click("narod_btn")) narod_request = true;  // опрос в networkTask, страница не ждёт ответа
     if (ui.click("wifi_btn")) {
-      WiFi.softAPdisconnect();
-      WiFi.mode(WIFI_STA);
-      WiFi.begin(mydata.ssid, mydata.wifi_pass);
+      // сохранить и перезагрузиться: при загрузке часы подключатся к сети, а если не выйдет —
+      // снова поднимут точку доступа (раньше при неверном пароле часы оставались без сети и без точки)
       mydata.ap_mode = false;
-      unsigned long start = millis();
-      while (WiFi.status() != WL_CONNECTED && millis() - start < 10000) delay(100);
-      if (WiFi.status() == WL_CONNECTED) ESP.restart();
+      fd.updateNow();
+      delay(100);
+      ESP.restart();
     }
     if (ui.click("wifi_forget")) {
       forgetWiFi();
@@ -482,33 +642,32 @@ void action(GyverPortal& ui) {
     }
 
     // длина буфера обязательна: без неё clickStr копирует строку из формы без ограничения (переполнение)
-    if (ui.clickStr("ntp", mydata.NTPserver, sizeof(mydata.NTPserver) - 1)) ntp_request = true;
-    if (ui.clickStr("lg", mydata.ssid, sizeof(mydata.ssid) - 1));
-    if (ui.clickStr("ps", mydata.wifi_pass, sizeof(mydata.wifi_pass) - 1));
-    if (ui.clickStr("ap", mydata.owMapApiKey, sizeof(mydata.owMapApiKey) - 1));
-    if (ui.clickStr("ct", mydata.owCity, sizeof(mydata.owCity) - 1));
-    if (ui.clickStr("api_narod", mydata.NarodmoonApi, sizeof(mydata.NarodmoonApi) - 1)) narod_request = true;
-    if (ui.clickStr("id_narod", mydata.NarodmoonID, sizeof(mydata.NarodmoonID) - 1)) narod_request = true;
+    // длина буфера обязательна: без неё clickStr копирует строку из формы без ограничения (переполнение).
+    // GyverPortal сам оставляет место под завершающий 0, поэтому передаётся полный sizeof
+    if (ui.clickStr("ntp", mydata.NTPserver, sizeof(mydata.NTPserver))) ntp_request = true;
+    if (ui.clickStr("lg", mydata.ssid, sizeof(mydata.ssid)));
+    if (ui.clickStr("ps", mydata.wifi_pass, sizeof(mydata.wifi_pass)));
+    if (ui.clickStr("ap", mydata.owMapApiKey, sizeof(mydata.owMapApiKey))) owm_request = true;
+    if (ui.clickStr("ct", mydata.owCity, sizeof(mydata.owCity))) owm_request = true;
+    if (ui.clickStr("api_narod", mydata.NarodmoonApi, sizeof(mydata.NarodmoonApi))) narod_request = true;
+    if (ui.clickStr("id_narod", mydata.NarodmoonID, sizeof(mydata.NarodmoonID))) narod_request = true;
     if (ui.click("WiFi_List_Select")) {
       ui.copyInt("WiFi_List_Select", scan_list_idx);
-      strlcpy(mydata.ssid, GPlistIdx(WiFI_List, scan_list_idx).c_str(), sizeof(mydata.ssid));
+      if (scan_list_idx < scan_count) strlcpy(mydata.ssid, scan_ssids[scan_list_idx].c_str(), sizeof(mydata.ssid));
     }
   if (ui.click("timeZone")) {
-    int8_t new_gmt = ui.getInt("timeZone") - 12;
-    hour += new_gmt - mydata.GMT;
+    int new_gmt = constrain(ui.getInt("timeZone") - 12, -12, 12);
+    // сразу сдвинуть час (с переходом через полночь), точное время и дату даст NTP
+    hour = ((hour + new_gmt - mydata.GMT) % 24 + 24) % 24;
     mydata.GMT = new_gmt;
-    if (ntpMutex) xSemaphoreTake(ntpMutex, portMAX_DELAY);
-    timeClient.setTimeOffset(3600 * mydata.GMT);
-    if (ntpMutex) xSemaphoreGive(ntpMutex);
+    ntp_request = true;   // networkTask выставит новое смещение и синхронизирует время
   }
-    if (ui.click("lng")) {
-      mydata.lng = ui.getInt("lng");
-    }
+    clickClamp("lng", mydata.lng, 0, 1);
     if (ui.clickInt("seconds_switch", mydata.seconds_switch)) {};
     if (ui.clickInt("auto_show_switch", mydata.autoshow_switch));
     if (ui.clickInt("ws2812_enable", mydata.ws2812_enable));
-    if (ui.clickInt("ws2812_anim", mydata.ws2812_anim));
-    if (ui.clickInt("ws2812_random_sec", mydata.ws2812_random_sec));
+    clickClamp("ws2812_anim", mydata.ws2812_anim, 0, 19);
+    clickClamp("ws2812_random_sec", mydata.ws2812_random_sec, 1, 255);
     if (ui.clickInt("veml_enable", mydata.veml_enable));
     //******** Яркость подсветки WS2812 ********
     if (ui.click("led_man")) {
@@ -520,8 +679,8 @@ void action(GyverPortal& ui) {
       int p = levelActions("ll", "lp", "lrm", "l_add", mydata.led_lux, mydata.led_pct, mydata.led_levels, led_level);
       if (p >= 0) startLedPreview(p);   // 3 с показать выбранную яркость
     }
-  if (ui.clickInt("ntp_sync_enable", mydata.ntp_sync_enable));
-  if (ui.clickInt("ntp_sync_interval", mydata.ntp_sync_interval));
+  if (ui.clickInt("ntp_sync_enable", mydata.ntp_sync_enable)) ntp_request = true;           // перезапустить таймер синхронизации
+  if (clickClamp("ntp_sync_interval", mydata.ntp_sync_interval, 10, 1440)) ntp_request = true;
 
   //******** Яркость индикаторов ********
   if (ui.clickInt("br_auto", mydata.bright_auto));
@@ -534,23 +693,23 @@ void action(GyverPortal& ui) {
     int p = levelActions("bl", "bp", "brm", "br_add", mydata.bright_lux, mydata.bright_pct, mydata.bright_levels, bright_level);
     if (p >= 0) startBrightPreview(p);   // 3 с показать выбранную яркость
   }
-    if (ui.clickInt("anim_change", mydata.anim_change));
+  clickClamp("anim_change", mydata.anim_change, 0, 3);
   if (ui.clickInt("anim_by_mode", mydata.anim_by_mode));
-  if (ui.clickInt("anim_time_mode", mydata.anim_time_mode));
-  if (ui.clickInt("anim_data_mode", mydata.anim_data_mode));
-  if (ui.clickInt("anim_change_sec", mydata.anim_change_sec));
-  if (ui.clickInt("animdots", mydata.animdots));
+  clickClamp("anim_time_mode", mydata.anim_time_mode, 0, 19);
+  clickClamp("anim_data_mode", mydata.anim_data_mode, 0, 19);
+  clickClamp("anim_change_sec", mydata.anim_change_sec, 1, 255);
+  clickClamp("animdots", mydata.animdots, 0, 12);
 #if defined(IV_13) || defined(IV_20)
-  if (ui.clickInt("iv13_dots_anim", mydata.iv13_dots_anim));
+  clickClamp("iv13_dots_anim", mydata.iv13_dots_anim, 0, 2);
   if (ui.clickInt("dots_switch", mydata.dots_switch));
 #endif
-    if (ui.clickInt("autoshow_sec", mydata.autoshow_min));
+    clickClamp("autoshow_sec", mydata.autoshow_min, 5, 255);
     for (byte i = 0; i < mydata.autoshow_slots; i++) {
       char buf[16];
       snprintf(buf, sizeof(buf), "sa%d", i);
-      if (ui.click(buf)) mydata.autoshow_select[i + 1] = ui.getInt(buf);
+      clickClamp(buf, mydata.autoshow_select[i + 1], 0, (long)sizeof(autoshow_value_map) - 1);
       snprintf(buf, sizeof(buf), "se%d", i);
-      if (ui.click(buf)) mydata.autoshow_select_sec[i + 1] = ui.getInt(buf);
+      clickClamp(buf, mydata.autoshow_select_sec[i + 1], 1, 255);
       snprintf(buf, sizeof(buf), "rm%d", i);
       if (ui.click(buf)) {
         byte slot = i + 1;
@@ -569,25 +728,25 @@ void action(GyverPortal& ui) {
     mydata.autoshow_select_sec[mydata.autoshow_slots] = 10;
   }
   if (ui.clickInt("offtime_enable", mydata.offtime_enable));
-  if (ui.clickInt("offtime_start_h", mydata.offtime_start_h));
-  if (ui.clickInt("offtime_start_m", mydata.offtime_start_m));
-  if (ui.clickInt("offtime_end_h", mydata.offtime_end_h));
-  if (ui.clickInt("offtime_end_m", mydata.offtime_end_m));
+  clickClamp("offtime_start_h", mydata.offtime_start_h, 0, 23);
+  clickClamp("offtime_start_m", mydata.offtime_start_m, 0, 59);
+  clickClamp("offtime_end_h", mydata.offtime_end_h, 0, 23);
+  clickClamp("offtime_end_m", mydata.offtime_end_m, 0, 59);
   if (ui.clickInt("alarm_enable", mydata.alarm_enable));
-  if (ui.clickInt("alarm_hour", mydata.alarm_hour));
-  if (ui.clickInt("alarm_min", mydata.alarm_minute));
-  if (ui.click("alarm_melody")) mydata.alarm_melody_idx = ui.getInt("alarm_melody");
-  if (ui.clickInt("alarm_duration", mydata.alarm_duration));
-  if (ui.clickInt("alarm_volume", mydata.alarm_volume));
+  clickClamp("alarm_hour", mydata.alarm_hour, 0, 23);
+  clickClamp("alarm_min", mydata.alarm_minute, 0, 59);
+  clickClamp("alarm_melody", mydata.alarm_melody_idx, 0, MELODY_COUNT - 1);
+  clickClamp("alarm_duration", mydata.alarm_duration, 5, 120);
+  clickClamp("alarm_volume", mydata.alarm_volume, 0, 100);
   if (ui.clickInt("reboot_enable", mydata.reboot_enable));
-  if (ui.clickInt("reboot_hour", mydata.reboot_hour));
-  if (ui.clickInt("reboot_min", mydata.reboot_minute));
+  clickClamp("reboot_hour", mydata.reboot_hour, 0, 23);
+  clickClamp("reboot_min", mydata.reboot_minute, 0, 59);
   if (ui.clickInt("buzzer_enable", mydata.buzzer_enable));
-  if (ui.click("buzzer_melody")) mydata.buzzer_melody_idx = ui.getInt("buzzer_melody");
+  clickClamp("buzzer_melody", mydata.buzzer_melody_idx, 0, BUZZER_MELODY_COUNT - 1);
   if (ui.click("buzzer_interval")) mydata.buzzer_interval = buzzerIdxToInterval(ui.getInt("buzzer_interval"));
-  if (ui.clickInt("buzzer_duration", mydata.buzzer_duration));
-  if (ui.clickInt("buzzer_volume", mydata.buzzer_volume));
-    fd.updateNow();
+  clickClamp("buzzer_duration", mydata.buzzer_duration, 50, 2000);
+  clickClamp("buzzer_volume", mydata.buzzer_volume, 0, 100);
+    fd.update();   // запись во флеш через несколько секунд (fd.tick в loop1), а не на каждый шаг ползунка
   }
   if (ui.update()) {
     if (ui.update("lg")) ui.answer(mydata.ssid);

@@ -70,6 +70,9 @@ void prepareDisplayTarget(byte targetDisplay)
     tmp_val /= 10;
     sensorDisplayDigits++;
   }
+  byte sel = mydata.autoshow_select[targetDisplay];
+  if (sel < sizeof(autoshow_value_map) && autoshow_value_map[sel] == AUTOSHOW_SRC_DATE)
+    sensorDisplayDigits = 6;   // ДД.ММ.ГГ всегда 6 цифр: 01.05.26, а не 1.05.26 со сдвигом
   newhour = 0;
   newminute = 0;
   newsecond = 0;
@@ -85,9 +88,13 @@ void prepareDisplayTarget(byte targetDisplay)
     ui.tick();
     fd.tick();
 
+    // метки времени пишет loop2 на другом ядре: читаем их до millis(), иначе now_ms может оказаться
+    // меньше метки и разность «перевернётся» в ~4e9 (будильник оборвётся)
+    unsigned long note_ms = alarm_note_start_ms;
+    unsigned long hb_ms = loop2_heartbeat_ms;
     unsigned long now_ms = millis();
     if (alarm_state == ALARM_PLAYING) {
-      if (now_ms - alarm_note_start_ms > 5000UL
+      if (now_ms - note_ms > 5000UL
           || (mydata.alarm_duration > 0
               && now_ms - alarm_start_ms >= (unsigned long)mydata.alarm_duration * 1000UL)) {
         ledcWriteTone(BUZZER_CHANNEL, 0);
@@ -95,26 +102,38 @@ void prepareDisplayTarget(byte targetDisplay)
         alarm_state = ALARM_DONE;
       }
     }
-    if (loop2_heartbeat_ms > 0 && now_ms - loop2_heartbeat_ms > 10000UL) {
+    if (hb_ms > 0 && now_ms - hb_ms > 10000UL) {
       ledcWriteTone(BUZZER_CHANNEL, 0);
       ledcWrite(BUZZER_CHANNEL, 0);
       if (alarm_state == ALARM_PLAYING) alarm_state = ALARM_DONE;
     }
 
-    offtime_active = mydata.offtime_enable && time_in_range(hour, minute, mydata.offtime_start_h, mydata.offtime_start_m, mydata.offtime_end_h, mydata.offtime_end_m);
+    // расписания — только по настоящему времени: до синхронизации часы идут от 23:22
+    bool was_offtime = offtime_active;
+    offtime_active = mydata.offtime_enable && time_synced && time_in_range(hour, minute, mydata.offtime_start_h, mydata.offtime_start_m, mydata.offtime_end_h, mydata.offtime_end_m);
     if (offtime_active) {
       ledcWrite(PWM_CHANNEL, nixiePwmValue(0));
+      if (!was_offtime) {
+        // на время отключения автопоказ останавливается, после включения — сразу время
+        SwitchDisplayTimer.stop();
+        displayState = MODE_TIME;
+        display = 0;
+        off_effects = 0;
+        on_effects = 0;
+        timeon = true;
+      }
     }
 
-  if (mydata.reboot_enable && hour == mydata.reboot_hour && minute == mydata.reboot_minute && second == 0) {
+  if (mydata.reboot_enable && time_synced && hour == mydata.reboot_hour && minute == mydata.reboot_minute && second == 0) {
     log_add('I', "Scheduled reboot");
+    fd.updateNow();
     delay(100);
     ESP.restart();
   }
 
   byte slots = getConfiguredSlotCount();
 
-  if (mydata.autoshow_switch && slots > 0 && displayState == MODE_TIME && display == 0 &&
+  if (!offtime_active && mydata.autoshow_switch && slots > 0 && displayState == MODE_TIME && display == 0 &&
       off_effects == 0 && on_effects == 0 && !SwitchDisplayTimer.isRunning()) {
     startHoldTimerForCurrentDisplay();
   }
@@ -122,9 +141,15 @@ void prepareDisplayTarget(byte targetDisplay)
   if (!mydata.autoshow_switch && SwitchDisplayTimer.isRunning()) {
     SwitchDisplayTimer.stop();
     log_add('S', "AUTOSHOW disabled, timer stopped st=%s disp=%d", modeStateName(displayState), display);
+    if (displayState == MODE_SENSOR_HOLD && display > 0) {
+      // автопоказ выключили, пока на лампах датчик — вернуться к времени, иначе датчик останется до перезагрузки
+      byte fromDisplay = display;
+      prepareDisplayTarget(0);
+      beginModeOffTransition(fromDisplay, 0, MODE_SENSOR_OFF);
+    }
   }
 
-  if (mydata.autoshow_switch && SwitchDisplayTimer.isReady()) {
+  if (!offtime_active && mydata.autoshow_switch && SwitchDisplayTimer.isReady()) {
     uint32_t elapsed = (millis() - modeHoldStarted) / 1000UL;
     log_add('S', "HOLD_TIMER_READY st=%s disp=%d slots=%d elapsed=%lu off=%d on=%d C=%d",
             modeStateName(displayState), display, slots, (unsigned long)elapsed, off_effects, on_effects, Counter);
@@ -141,6 +166,12 @@ void prepareDisplayTarget(byte targetDisplay)
       prepareDisplayTarget(target);
       log_add('S', "SEQ SENSOR%d_HOLD -> SENSOR_OFF -> %s", fromDisplay, target == 0 ? "TIME_ON" : "SENSOR_ON");
       beginModeOffTransition(fromDisplay, target, MODE_SENSOR_OFF);
+    } else if (displayState == MODE_SENSOR_HOLD && display > 0) {
+      // слот удалили, пока он показывался — возвращаемся к времени
+      byte fromDisplay = display;
+      log_add('W', "HOLD_TIMER_READY slot %d gone (slots=%d) -> TIME", fromDisplay, slots);
+      prepareDisplayTarget(0);
+      beginModeOffTransition(fromDisplay, 0, MODE_SENSOR_OFF);
     } else {
       log_add('W', "HOLD_TIMER_READY ignored st=%s disp=%d slots=%d", modeStateName(displayState), display, slots);
       SwitchDisplayTimer.stop();
@@ -207,6 +238,15 @@ void prepareDisplayTarget(byte targetDisplay)
 
   uint32_t ticks = 0;
   portENTER_CRITICAL(&secondTimerMux);
+  if (time_pending) {   // новое время от NTP (см. TimeUpdate)
+    hour = pend_h;
+    minute = pend_m;
+    second = pend_s;
+    dayOfMonth = pend_day;
+    month = pend_month;
+    year = pend_year;
+    time_pending = false;
+  }
   ticks = second_ticks;
   second_ticks = 0;
   portEXIT_CRITICAL(&secondTimerMux);

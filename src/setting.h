@@ -16,20 +16,26 @@ bool TimeUpdate(bool force = false)
     time_t t = (time_t)epoch;
     struct tm* tmv = gmtime(&t);
     if (tmv) {
-      hour = tmv->tm_hour;
-      minute = tmv->tm_min;
-      second = tmv->tm_sec;
-      day = tmv->tm_mday;
-      dayOfMonth = tmv->tm_mday;
-      month = tmv->tm_mon;
-      year = tmv->tm_year % 100;
+      // новое время забирает loop1 (см. loop.h); накопленные тики секундного таймера сбрасываются,
+      // а сам таймер начинает отсчёт заново — иначе после загрузки часы спешат на время подключения к WiFi
+      portENTER_CRITICAL(&secondTimerMux);
+      pend_h = tmv->tm_hour;
+      pend_m = tmv->tm_min;
+      pend_s = tmv->tm_sec;
+      pend_day = tmv->tm_mday;
+      pend_month = tmv->tm_mon;
+      pend_year = tmv->tm_year % 100;
+      time_pending = true;
+      second_ticks = 0;
+      portEXIT_CRITICAL(&secondTimerMux);
+      if (Timer1_Cfg) timerWrite(Timer1_Cfg, 0);
       time_synced = true;
     } else {
       valid = false;
     }
   }
   if (ntpMutex) xSemaphoreGive(ntpMutex);
-  if (valid) log_add('I', "NTP time %02d:%02d:%02d GMT%+d server=%s", hour, minute, second, mydata.GMT, mydata.NTPserver);
+  if (valid) log_add('I', "NTP time %02d:%02d:%02d %02d.%02d.%02d GMT%+d server=%s", pend_h, pend_m, pend_s, pend_day, pend_month + 1, pend_year, mydata.GMT, mydata.NTPserver);
   else log_add('W', "NTP update failed (server=%s)", mydata.NTPserver);
   return valid;
 }
@@ -168,7 +174,9 @@ void OtaUpdate()
   sprintf_P(otaHostname, (PGM_P)F("%S"), YOUR_HOSTNAME);
 
   ArduinoOTA.setHostname(otaHostname);
+  ArduinoOTA.setPassword(webPass);   // пароль прошивки по сети = пароль веб-интерфейса (upload_flags = --auth=...)
   ArduinoOTA.onStart([]() {
+    fd.updateNow();   // настройки пишутся с задержкой — сохранить до перезагрузки
     String type;
     if (ArduinoOTA.getCommand() == U_FLASH)
       type = "sketch";
@@ -180,7 +188,7 @@ void OtaUpdate()
     Serial.println("\nEnd");
   });
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
-    Serial.printf("Progress: %u%%\r", (progress / (total / 100)));
+    Serial.printf("Progress: %u%%\r", total ? (unsigned)(progress * 100ULL / total) : 0);
   });
   ArduinoOTA.onError([](ota_error_t error) {
     Serial.printf("Error[%u]: ", error);
@@ -196,6 +204,22 @@ void OtaUpdate()
   Serial.println(WiFi.localIP());
 }
 
+// Смена даты в полночь (между синхронизациями NTP дату больше никто не обновляет)
+void advanceDate()
+{
+  if (dayOfMonth < 1) return;   // дата ещё не получена
+  static const byte dim[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  byte days = dim[month % 12];
+  if (month == 1 && year % 4 == 0) days = 29;   // 2000–2099: каждый 4-й год високосный
+  if (++dayOfMonth > days) {
+    dayOfMonth = 1;
+    if (++month > 11) {
+      month = 0;
+      year = (year + 1) % 100;
+    }
+  }
+}
+
 void calculateTime()
 {
   second++;
@@ -209,6 +233,7 @@ void calculateTime()
   }
   if (hour > 23) {
     hour = 0;
+    advanceDate();
   }
 }
 
@@ -399,7 +424,6 @@ void IRAM_ATTR second_timer()
 
 void IRAM_ATTR ws2812_timer_isr()
 {
-  ws2812_timer_flag = true;
   ws2812_hw_ticks++;
   if (ws2812TaskHandle != NULL) {
     BaseType_t higherPriorityTaskWoken = pdFALSE;
@@ -410,7 +434,6 @@ void IRAM_ATTR ws2812_timer_isr()
 
 void IRAM_ATTR veml_timer_isr()
 {
-  veml_timer_flag = true;
   if (vemlTaskHandle != NULL) {
     BaseType_t higherPriorityTaskWoken = pdFALSE;
     vTaskNotifyGiveFromISR(vemlTaskHandle, &higherPriorityTaskWoken);
@@ -555,14 +578,16 @@ void setTubeDot(byte tube)
 
 void RunDots()
 {
-  if (mydata.dots_switch && DotRandomTimer.isReady()) mydata.iv13_dots_anim = random(0, 3);
+  // «случайная» анимация меняет только текущую, сохранённую настройку не трогает
+  if (!mydata.dots_switch) dots_anim_cur = mydata.iv13_dots_anim;
+  else if (DotRandomTimer.isReady()) dots_anim_cur = random(0, 3);
   if (display != 0 || !timeon) return;
 
   byte first = mydata.seconds_switch ? 0 : 1;
   byte last = mydata.seconds_switch ? 5 : 4;
   if (dmoove < first || dmoove > last) dmoove = dmooveright ? first : last;
 
-  switch (mydata.iv13_dots_anim) {
+  switch (dots_anim_cur) {
     case 0:
       if (DotTimer.isReady()) {
         if (dmooveright) dmoove++;

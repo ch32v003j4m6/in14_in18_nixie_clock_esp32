@@ -108,9 +108,8 @@ struct Data {
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));
 GyverPortal ui(&LittleFS);
-char webLogin[16] = "";
 char webPass[32] = "admin";
-bool webAuthOk = false;
+bool curReqAuth = false;      // текущий HTTP-запрос пришёл от вошедшего браузера (cookie сессии), см. webui.h
 
 #define LOG_ENTRIES 20
 #define LOG_LINE_LEN 160
@@ -189,7 +188,6 @@ void log_add(char level, const char* fmt, ...) {
 #define LEDS_PIN 4
 #endif
 
-#define CHANNEL 1
 
 #define HSPI_MISO 12
 #define HSPI_MOSI 13
@@ -208,15 +206,11 @@ Adafruit_VEML7700 veml = Adafruit_VEML7700();
 bool veml_ok = false;
 bool veml_initialized = false;
 
-SPIClass *vspi = NULL;
 SPIClass *hspi = NULL;
 
-hw_timer_t *Timer0_Cfg = NULL;
 hw_timer_t *Timer1_Cfg = NULL;
 hw_timer_t *ws2812Timer = NULL;
 hw_timer_t *vemlTimer = NULL;
-volatile bool ws2812_timer_flag = false;
-volatile bool veml_timer_flag = false;
 volatile uint32_t ws2812_hw_ticks = 0;
 TaskHandle_t ws2812TaskHandle = NULL;
 TaskHandle_t vemlTaskHandle = NULL;
@@ -677,7 +671,6 @@ typedef struct {
 } Range;
 
 //Диапазон значений VEML7700
-Range lux_ranges[num_ranges] = {{0, 12},{15, 47},{50, 97},{100, 297},{300, 697},{700, 15000}};
 //Значения яркости газоразрядных индикаторов
 #ifdef IN_14
 uint8_t brigh_values[num_ranges] = {60, 80, 110, 150, 200, 255};
@@ -689,7 +682,7 @@ uint8_t brigh_values[num_ranges] = {15, 40, 80, 150, 200, 255};
 uint8_t brigh_values[num_ranges] = {25, 50, 95, 155, 205, 255};
 #endif
 static const int spiClk = 500000; // 1 MHz
-int second, minute, hour, newsecond, newminute, newhour, dayOfWeek, day, dayOfMonth, month, year, minsCount, hourCount, old_second, old_minute, old_hour, oldminute;
+int second, minute, hour, newsecond, newminute, newhour, dayOfMonth, month, year, old_second, old_minute, old_hour;
 int Nixie[40];       // цифры, которые должны показать индикаторы (0-10)
 int NixieBuffer[40]; // цифры, которые должны показать индикаторы (0-10)
 
@@ -830,7 +823,6 @@ int32_t Counter = 6;
 int rand_arr[] = {0,1,2,3,4,5};
 boolean dmooveright = true;
 boolean dmooveleft = false;
-boolean flip;
 boolean flipInit = true;
 boolean flip_switch = true;
 boolean lamp_dot_hv31 = false;
@@ -838,11 +830,14 @@ boolean lamp_plus_hv32 = false;
 boolean lamp_celsius_hv31 = false;
 boolean lamp_percent_hv32 = false;
 boolean timeon = true;
-boolean timer0 = false;
 volatile uint32_t second_ticks = 0;
 portMUX_TYPE secondTimerMux = portMUX_INITIALIZER_UNLOCKED;
+// Время от NTP (networkTask, ядро 0) передаётся в loop1 через эти поля под secondTimerMux,
+// чтобы часы/минуты/секунды менял только loop1 и не было гонки с calculateTime()
+bool time_pending = false;
+int pend_h, pend_m, pend_s, pend_day, pend_month, pend_year;
 
-int pricebtc, priceeth, TempValue;
+int pricebtc, priceeth;
 int sensorDisplayValue = 0;
 byte sensorDisplayDigits = 0;
 
@@ -856,10 +851,8 @@ enum DisplayModeState : byte {
 };
 
 DisplayModeState displayState = MODE_TIME;
-byte nextDisplay = 0;
 byte transitionFromDisplay = 0;
 byte transitionToDisplay = 0;
-uint32_t modeStateStarted = 0;
 uint32_t modeHoldStarted = 0;
 byte activeTransitionEffect = 0;
 
@@ -951,8 +944,6 @@ static inline bool time_in_range(byte h, byte m, byte sh, byte sm, byte eh, byte
 
 unsigned long previousMillis;
 
-String SensorsAutoShow[20];
-String SensorsDisplay[20];
 String SensorsAutoShowSelect2;
 #define AUTOSHOW_SRC_NONE 255
 #define AUTOSHOW_SRC_OWM_TEMP 4
@@ -965,7 +956,6 @@ String SensorsAutoShowSelect2;
 #define AUTOSHOW_SRC_NRD_BASE 20
 byte autoshow_value_map[16];
 String WiFI_List;
-char textbuffer[7] = "";
 char buffer[7] = "";
 #if defined(IV_13) || defined(IV_20)
 byte dec_buffer[8];
@@ -980,11 +970,17 @@ uint16_t iv20_tube_buffer[6];
 uint16_t getCharCode(char symb);
 #endif
 byte scan_list_idx;
+#define SCAN_MAX 20
+String scan_ssids[SCAN_MAX];   // настоящие имена найденных сетей; в списке на странице — очищенные от HTML и запятых
+byte scan_count = 0;
 
 int optemperature, oppressure, ophumidity;
+bool owm_valid = false;               // погода хотя бы раз получена (0 °C — тоже значение)
+volatile bool owm_request = false;    // запросить погоду в networkTask (кнопка в настройках)
+volatile bool readme_request = false; // загрузить README в networkTask (вкладка Readme)
+byte dots_anim_cur = 0;               // текущая анимация точек IV (при «случайной» — меняется, настройку не трогает)
 int usdRubRate;
-int narodtemperature, narodpressure, narodhumidity;
 bool ap_show_scroll = false;
-bool wifi_dc_state = false;
 String readmeCache;
 unsigned long readmeFetchTime = 0;
+bool readmeOk = false;

@@ -60,6 +60,35 @@ String narodWebValue(const NarodSensor& s) {
 void narodSetStatus(const char* msg) {
   if (srcMutex) xSemaphoreTake(srcMutex, portMAX_DELAY);
   strlcpy(narod_status, msg, sizeof(narod_status));
+  cleanName(narod_status);   // текст ошибки приходит с сервера и выводится на страницу
+  if (srcMutex) xSemaphoreGive(srcMutex);
+}
+
+// Кодирование параметра URL (город с пробелом или кириллицей)
+String urlEncode(const char* s) {
+  static const char hex[] = "0123456789ABCDEF";
+  String out;
+  for (; *s; s++) {
+    uint8_t c = (uint8_t)*s;
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char)c;
+    else {
+      out += '%';
+      out += hex[c >> 4];
+      out += hex[c & 15];
+    }
+  }
+  return out;
+}
+
+// README с GitHub для вкладки Readme: загружается здесь (networkTask), страница только показывает готовый текст
+void fetchReadme() {
+  String txt = httpGETRequest("https://raw.githubusercontent.com/ch32v003j4m6/in14_in18_nixie_clock_esp32/main/README.md");
+  bool ok = txt.length() > 2 && txt != "{}";   // httpGETRequest при ошибке возвращает "{}"
+  if (!ok) txt = "Failed to fetch README from GitHub";
+  if (srcMutex) xSemaphoreTake(srcMutex, portMAX_DELAY);
+  readmeCache = txt;
+  readmeFetchTime = millis();
+  readmeOk = ok;
   if (srcMutex) xSemaphoreGive(srcMutex);
 }
 
@@ -188,7 +217,7 @@ void narodmonUpdate(bool force)
 void getTemp2(byte i)
 {
   if (i == 0) {
-    String serverPath = "https://api.openweathermap.org/data/2.5/weather?q=" + (String)mydata.owCity + "&APPID=" + (String)mydata.owMapApiKey + "&units=metric";
+    String serverPath = "https://api.openweathermap.org/data/2.5/weather?q=" + urlEncode(mydata.owCity) + "&APPID=" + urlEncode(mydata.owMapApiKey) + "&units=metric";
     String jsonBuffer = httpGETRequest(serverPath.c_str());
     JSONVar myObject = JSON.parse(jsonBuffer);
     if (JSON.typeof(myObject) == "undefined") {
@@ -200,20 +229,15 @@ void getTemp2(byte i)
       return;
     }
     if (JSON.typeof(myObject["main"]["temp"]) != "undefined") {
-      optemperature = (int)myObject["main"]["temp"];
-      TempValue = optemperature;
+      double t = (double)myObject["main"]["temp"];
+      optemperature = (int)(t < 0 ? t - 0.5 : t + 0.5);   // округление, а не отбрасывание дробной части
+      owm_valid = true;
     }
     if (JSON.typeof(myObject["main"]["pressure"]) != "undefined") oppressure = (int)myObject["main"]["pressure"];
     if (JSON.typeof(myObject["main"]["humidity"]) != "undefined") ophumidity = (int)myObject["main"]["humidity"];
     log_add('I', "OWM update opt=%d press=%d hum=%d", optemperature, oppressure, ophumidity);
 
-    SensorsAutoShow[4] = "," + String(optemperature) + "*";
-    SensorsAutoShow[5] = "," + String(oppressure) + "mHg";
-    SensorsAutoShow[6] = "," + String(ophumidity) + "%";
-
-    SensorsDisplay[4] = String(optemperature) + "*";
-    SensorsDisplay[5] = String(oppressure) + "mHg";
-    SensorsDisplay[6] = String(ophumidity) + "%";
+    // строки списка автопоказа собирает loop1 из этих чисел (rebuildSensorsAutoShowSelect)
   } else if (i == 1) {
     narodmonUpdate(true);
   }
@@ -226,10 +250,12 @@ void rebuildSensorsAutoShowSelect()
   byte optionIdx = 0;
   bool hasItem = false;
 
-  for (byte k = 4; k <= 6; k++) {
-    String item = SensorsAutoShow[k];
-    while (item.startsWith(",")) item.remove(0, 1);
-    if (item.length() == 0) continue;
+  // пункты погоды есть всегда (пока данных нет — «--»), иначе номера остальных пунктов
+  // сдвигаются и в слотах автопоказа оказывается не тот датчик
+  for (byte k = AUTOSHOW_SRC_OWM_TEMP; k <= AUTOSHOW_SRC_OWM_HUM; k++) {
+    int v = k == AUTOSHOW_SRC_OWM_TEMP ? optemperature : k == AUTOSHOW_SRC_OWM_PRESS ? oppressure : ophumidity;
+    const char* unit = k == AUTOSHOW_SRC_OWM_TEMP ? "*" : k == AUTOSHOW_SRC_OWM_PRESS ? "mHg" : "%";
+    String item = (owm_valid ? String(v) : String("--")) + unit;
     if (hasItem) SensorsAutoShowSelect2 += ",";
     SensorsAutoShowSelect2 += item;
     optionIdx++;

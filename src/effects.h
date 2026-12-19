@@ -186,8 +186,8 @@ const char* modeStateName(DisplayModeState state)
 
 void logModeDigits(const char* tag)
 {
-  log_add('S', "%s st=%s disp=%d next=%d tr=%d->%d off=%d on=%d C=%d to=%d N=%d%d:%d%d:%d%d B=%d%d:%d%d:%d%d",
-          tag, modeStateName(displayState), display, nextDisplay, transitionFromDisplay, transitionToDisplay,
+  log_add('S', "%s st=%s disp=%d tr=%d->%d off=%d on=%d C=%d to=%d N=%d%d:%d%d:%d%d B=%d%d:%d%d:%d%d",
+          tag, modeStateName(displayState), display, transitionFromDisplay, transitionToDisplay,
           off_effects, on_effects, Counter, timeon,
           Nixie[0], Nixie[1], Nixie[2], Nixie[3], Nixie[4], Nixie[5],
           NixieBuffer[0], NixieBuffer[1], NixieBuffer[2], NixieBuffer[3], NixieBuffer[4], NixieBuffer[5]);
@@ -242,11 +242,9 @@ void beginModeOffTransition(byte fromDisplay, byte toDisplay, DisplayModeState o
 {
   transitionFromDisplay = fromDisplay;
   transitionToDisplay = toDisplay;
-  nextDisplay = toDisplay;
   display = toDisplay;
   displayState = offState;
   timeon = false;
-  flip = true;
   flip_switch = true;
   on_effects = 0;
   off_effects = pickDisplayModeEffect();

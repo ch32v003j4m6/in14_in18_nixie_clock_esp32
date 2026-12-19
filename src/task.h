@@ -1,5 +1,6 @@
 void getTemp2(byte i);
 void narodmonUpdate(bool force = false);
+void fetchReadme();
 void updateCryptoRates();
 
 static byte hue = 0;
@@ -83,9 +84,7 @@ void ws2812_effect() {
     else anim = anim_data_mode;
   }
   if (anim == 0) {
-    byte interval;
-    if (display == 0) interval = max((byte)1, autoshow_min);
-    else interval = max((byte)1, autoshow_select_sec[display]);
+    byte interval = max((byte)1, mydata.ws2812_random_sec);   // «интервал случайной смены», с
     static byte prev_display = 0;
     uint32_t ticks = ws2812_hw_ticks;
     if (display != prev_display) {
@@ -295,7 +294,6 @@ case 19: // Snow sparkle - falling snow
 void ws2812Task(void* pvParameters) {
   while (1) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    ws2812_timer_flag = false;
     if (offtime_active) {
       ws2812_set_brightness(0);
       fill_solid(leds, LEDS_COUNT, CRGB::Black);
@@ -311,7 +309,6 @@ void vemlTask(void* pvParameters) {
   static byte veml_bad_count = 0;
   while (1) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    veml_timer_flag = false;
     if ((!mydata.veml_enable && !mydata.bright_auto) || offtime_active) continue;   // датчик нужен подсветке или индикаторам
     if (!veml_ok) {
       veml_retry_count++;
@@ -376,10 +373,13 @@ void networkTask(void* pvParameters) {
   while (1) {
     ntpService();
     if (alarm_state != ALARM_PLAYING && buzzer_state != ACTIVE) {
-      if (OwmUpdateTimer.isReady() && WiFi.status() == WL_CONNECTED && strlen(mydata.owMapApiKey) > 0 && strlen(mydata.owCity) > 0) {
+      static bool firstOnline = true;   // первый запрос погоды и курсов — сразу после подключения
+      bool online = WiFi.status() == WL_CONNECTED;
+      if (online && (owm_request || firstOnline || OwmUpdateTimer.isReady()) && strlen(mydata.owMapApiKey) > 0 && strlen(mydata.owCity) > 0) {
         log_add('I', "OWM update");
         getTemp2(0);
       }
+      owm_request = false;
 
       if (strlen(mydata.NarodmoonApi) > 0 && strlen(mydata.NarodmoonID) > 0) {
         bool force = narod_request;
@@ -387,13 +387,22 @@ void networkTask(void* pvParameters) {
         narodmonUpdate(force);
       }
 
-      if (CoinUpdateTimer.isReady() && WiFi.status() == WL_CONNECTED) {
+      if (online && (firstOnline || CoinUpdateTimer.isReady())) {
         updateCryptoRates();
+      }
+      if (online) firstOnline = false;
+
+      if (readme_request && online) {
+        readme_request = false;
+        fetchReadme();
       }
     }
     vTaskDelay((time_synced ? 1000 : 250) / portTICK_PERIOD_MS);
   }
 }
+
+// ledcWriteTone() переводит канал в 10 бит, громче всего — скважность 50 % (512)
+#define BUZZER_DUTY_MAX 512UL
 
 void loop2 (void* pvParameters) {
   while (1) {
@@ -420,7 +429,7 @@ void loop2 (void* pvParameters) {
           n = melodies[idx][0];
           if (n.freq > 0) {
             ledcWriteTone(BUZZER_CHANNEL, n.freq);
-            ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.alarm_volume * 128UL) / 100UL);
+            ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.alarm_volume * BUZZER_DUTY_MAX) / 100UL);
           } else {
             ledcWrite(BUZZER_CHANNEL, 0);
           }
@@ -434,7 +443,7 @@ void loop2 (void* pvParameters) {
         }
       } else if (n.freq > 0) {
         ledcWriteTone(BUZZER_CHANNEL, n.freq);
-        ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.alarm_volume * 128UL) / 100UL);
+        ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.alarm_volume * BUZZER_DUTY_MAX) / 100UL);
         alarm_note_start_ms = millis();
         alarmTimer.setInterval(n.dur);
         alarmTimer.reset();
@@ -456,7 +465,7 @@ void loop2 (void* pvParameters) {
       ledcWrite(BUZZER_CHANNEL, 0);
       alarm_state = ALARM_DONE;
     }
-  } else if (mydata.alarm_enable && alarm_state == ALARM_IDLE
+  } else if (mydata.alarm_enable && time_synced && alarm_state == ALARM_IDLE
       && hour == mydata.alarm_hour && minute == mydata.alarm_minute && second < 3) {
     alarm_note_idx = 0;
     alarm_state = ALARM_PLAYING;
@@ -469,7 +478,7 @@ void loop2 (void* pvParameters) {
     MelodyNote n = melodies[idx][0];
     if (n.freq > 0) {
       ledcWriteTone(BUZZER_CHANNEL, n.freq);
-      ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.alarm_volume * 128UL) / 100UL);
+      ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.alarm_volume * BUZZER_DUTY_MAX) / 100UL);
     }
     alarmTimer.setInterval(n.dur);
     alarmTimer.reset();
@@ -486,7 +495,7 @@ void loop2 (void* pvParameters) {
     }
     byte buzzer_interval = mydata.buzzer_interval;
     if (buzzer_interval != 5 && buzzer_interval != 10 && buzzer_interval != 30 && buzzer_interval != 60) buzzer_interval = 5;
-    if (mydata.buzzer_enable && buzzer_state == IDLE && minute % buzzer_interval == 0 && second < 3
+    if (mydata.buzzer_enable && time_synced && !offtime_active && buzzer_state == IDLE && minute % buzzer_interval == 0 && second < 3
         && (hour != buzzer_last_hour || minute != buzzer_last_minute)) {
       buzzer_last_hour = hour;
       buzzer_last_minute = minute;
@@ -496,7 +505,7 @@ void loop2 (void* pvParameters) {
       const MelodyNote* melody = buzzer_melodies[idx];
       MelodyNote n = melody[buzzer_note_idx];
       ledcWriteTone(BUZZER_CHANNEL, n.freq);
-      ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.buzzer_volume * 255UL) / 100UL);
+      ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.buzzer_volume * BUZZER_DUTY_MAX) / 100UL);
       buzzer_state = ACTIVE;
       buzzerTimer.setInterval(buzzerScaledDuration(n.dur));
       buzzerTimer.reset();
@@ -514,7 +523,7 @@ void loop2 (void* pvParameters) {
       } else {
         if (n.freq > 0) {
           ledcWriteTone(BUZZER_CHANNEL, n.freq);
-          ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.buzzer_volume * 255UL) / 100UL);
+          ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.buzzer_volume * BUZZER_DUTY_MAX) / 100UL);
         } else {
           ledcWriteTone(BUZZER_CHANNEL, 0);
           ledcWrite(BUZZER_CHANNEL, 0);
