@@ -5,7 +5,11 @@ const char* DEVICE_NAME[] = {"<a href='https://github.com/ch32v003j4m6/in14_in18
 #else
 const char* DEVICE_NAME[] = {"<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>Часы на IN-14/IN-18</a>", "<a href='https://github.com/ch32v003j4m6/in14_in18_nixie_clock_esp32' style='text-decoration:none;color:inherit'>IN-14/IN-18 Nixie clock</a>"};
 #endif
-const char* TAB_LINKS_NAMES[] = {"Главная,Настройки,Инфо,Прошивка,Readme", "Home,Setting,Info,Firmware,Readme"};
+const char* TAB_LINKS_NAMES[] = {"Главная,Настройки,Инфо,Прошивка,Лог", "Home,Setting,Info,Firmware,Log"};
+const char* LOG_TITLE[] = {"Журнал событий", "Event log"};
+const char* LOG_VERBOSE[] = {"Подробно (анимации, режимы):", "Verbose (animations, modes):"};
+const char* LOG_CLEAR[] = {"Очистить", "Clear"};
+const char* LOG_EMPTY[] = {"Записей нет", "No entries"};
 const char* PAGE_TITLE[] = {"Газоразрядные часы", "Nixie tube clock"};
 const char* SETTING_LANGUAGE[] = {"Язык", "Language"};
 const char* SETTING_LANGUAGE_ARRAY = "  RU  ,  EN  ";

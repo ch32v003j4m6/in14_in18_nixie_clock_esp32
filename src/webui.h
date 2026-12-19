@@ -203,10 +203,68 @@ void webOtaFinish() {
   ESP.restart();
 }
 
+// Журнал в HTML (новые записи сверху). Время — часы, если время синхронизировано, иначе — время работы
+String logHtml(uint32_t& seq) {
+  static LogEntry copy[LOG_ENTRIES];
+  byte n, w;
+  portENTER_CRITICAL(&logMux);
+  memcpy(copy, log_entries, sizeof(copy));
+  n = log_count;
+  w = log_write_idx;
+  seq = log_seq;
+  portEXIT_CRITICAL(&logMux);
+  if (n == 0) return String("<div class='logrow'>") + LOG_EMPTY[mydata.lng] + "</div>";
+  uint32_t now = millis();
+  long nowSec = (long)hour * 3600L + minute * 60L + second;
+  String out;
+  out.reserve(n * 80);
+  for (byte k = 0; k < n; k++) {
+    const LogEntry& e = copy[(w + LOG_ENTRIES - 1 - k) % LOG_ENTRIES];
+    char ts[16];
+    if (time_synced) {
+      long t = nowSec - (long)((now - e.time) / 1000UL);
+      t %= 86400L;
+      if (t < 0) t += 86400L;
+      snprintf(ts, sizeof(ts), "%02ld:%02ld:%02ld", t / 3600, (t / 60) % 60, t % 60);
+    } else {
+      unsigned long u = e.time / 1000UL;
+      snprintf(ts, sizeof(ts), "+%lu:%02lu:%02lu", u / 3600, (u / 60) % 60, u % 60);
+    }
+    const char* cls = e.level == 'E' ? "logE" : e.level == 'W' ? "logW" : logIsDebug(e.level) ? "logD" : "logI";
+    out += F("<div class='logrow "); out += cls; out += F("'><span class='logts'>");
+    out += ts; out += ' '; out += e.level; out += F("</span> ");
+    for (const char* c = e.msg; *c; c++) {   // текст может прийти из сети (SSID, ответы серверов)
+      if (*c == '<') out += F("&lt;");
+      else if (*c == '>') out += F("&gt;");
+      else if (*c == '&') out += F("&amp;");
+      else out += *c;
+    }
+    out += F("</div>");
+  }
+  return out;
+}
+
+// /logdata?s=N — журнал для вкладки «Лог»: 204, если не изменился с записи N, иначе "seq\nHTML"
+void webLogData() {
+  if (!sessionValid()) {
+    ui.server.send(403, "text/plain", "Forbidden");
+    return;
+  }
+  if (ui.server.hasArg("s") && (uint32_t)ui.server.arg("s").toInt() == log_seq) {
+    ui.server.send(204, "text/plain", "");
+    return;
+  }
+  uint32_t seq;
+  String html = logHtml(seq);
+  ui.server.sendHeader("Cache-Control", "no-store");
+  ui.server.send(200, "text/plain; charset=utf-8", String(seq) + "\n" + html);
+}
+
 void setupWebSecurity() {
   static const char* hdrs[] = {"Cookie"};
   ui.server.collectHeaders(hdrs, 1);
   ui.server.on("/GP_OTAupload", HTTP_POST, webOtaFinish, webOtaUpload);
+  ui.server.on("/logdata", HTTP_GET, webLogData);
 }
 
 // Значение из веб-запроса в допустимых пределах (страница ограничивает их только в браузере)
@@ -236,6 +294,8 @@ void build() {
   GP.THEME(GP_DARK);
 // .spinBtn: у кнопок «−»/«+» спиннера браузер добавляет свои отступы, и в узкой кнопке знак уезжает вбок
 GP.TAG_RAW(F("style"), F("label,input,select,button{font-size:16px!important;}.thinText{font-size:16px!important;}"
+  ".logbox{width:100%;text-align:left;font-family:monospace;font-size:13px;line-height:1.35;overflow-wrap:anywhere}"
+  ".logrow{padding:2px 0;border-bottom:1px solid #2a2d33}.logts{color:#888}.logW{color:#e6a23c}.logE{color:#f56c6c}.logD{color:#8a8f98}"
   ".aldays{display:flex;flex-wrap:wrap;justify-content:space-between;width:100%;margin:2px 0 8px}"
   ".alday{display:flex;flex-direction:column;align-items:center;min-width:40px}.alday label{margin:0!important}"
   ".spinBtn{padding:0!important;text-align:center!important;font-family:Arial,Helvetica,sans-serif!important;font-size:24px!important;line-height:1!important;}"));
@@ -258,7 +318,7 @@ GP.THEME(GP_DARK);
     return;
   }
 
-  GP.NAV_TABS_LINKS("/,/setting,/info,/firmware,/readme", TAB_LINKS_NAMES[mydata.lng], GP_BLUE);
+  GP.NAV_TABS_LINKS("/,/setting,/info,/firmware,/log", TAB_LINKS_NAMES[mydata.lng], GP_BLUE);
 
   if (ui.uri("/setting")) {
     GP.FORM_BEGIN("/setting");
@@ -295,7 +355,7 @@ GP.BLOCK_END();
   M_BOX(GP_LEFT, GP.LABEL(SETTING_WEB_AUTH_OLD_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.PASS("web_old_pass", "Old password", "", "100%", 31, "", false, false);););
   M_BOX(GP_LEFT, GP.LABEL(SETTING_WEB_AUTH_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.PASS("web_new_pass", "New password", "", "100%", 31, "", false, false);););
   GP.BREAK();
-  M_BOX(GP_CENTER, GP.SUBMIT(SETTING_WEB_AUTH_SAVE_BTN[mydata.lng], GP_BLUE););
+  M_BOX(GP_CENTER, GP.SUBMIT_MINI(SETTING_WEB_AUTH_SAVE_BTN[mydata.lng], GP_BLUE););   // как остальные кнопки настроек
   GP.BLOCK_END();
   GP.FORM_END();
 
@@ -364,26 +424,22 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
     GP.FILE_UPLOAD("file_upload", "Upload file");
     GP.BLOCK_END();
 
-  } else if (ui.uri("/readme")) {
+  } else if (ui.uri("/log")) {
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL("README.md"););
+    M_BOX(GP_CENTER, GP.LABEL(LOG_TITLE[mydata.lng]););
     GP.HR();
-    // README загружает networkTask: страница не ждёт GitHub и индикация не замирает
-    xSemaphoreTake(srcMutex, portMAX_DELAY);
-    bool have = readmeCache.length() > 0;
-    bool stale = !have || millis() - readmeFetchTime > (readmeOk ? 300000UL : 30000UL);
-    String txt = readmeCache;
-    xSemaphoreGive(srcMutex);
-    bool online = WiFi.status() == WL_CONNECTED;
-    if (stale && online) readme_request = true;
-    if (have) {
-      GP.LABEL(txt, "", GP_DEFAULT, 12, false, true);
-    } else if (online) {
-      GP.LABEL("Loading README...");
-      GP.SEND(F("<script>setTimeout(function(){location.reload()},3000)</script>"));
-    } else {
-      GP.LABEL("No internet connection");
-    }
+    M_BOX(GP_LEFT, GP.LABEL(LOG_VERBOSE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("log_verbose", log_verbose, GP_BLUE);););
+    M_BOX(GP_CENTER, GP.BUTTON_MINI("log_clear", LOG_CLEAR[mydata.lng], "", GP_RED, "", 0, 1););
+    GP.HR();
+    // новые записи сверху; страница сама подгружает изменения раз в 2 с (/logdata)
+    uint32_t seq;
+    String html = logHtml(seq);
+    GP.SEND(F("<div id='logbox' class='logbox'>"));
+    GP.SEND(html);
+    GP.SEND(F("</div>\n<script>var _ls="));
+    GP.SEND(String(seq));
+    GP.SEND(F(";setInterval(function(){if(document.hidden)return;fetch('/logdata?s='+_ls).then(function(r){return r.status==200?r.text():null})"
+              ".then(function(t){if(!t)return;var i=t.indexOf('\\n');_ls=t.slice(0,i);getEl('logbox').innerHTML=t.slice(i+1);}).catch(function(){})},2000);</script>\n"));
     GP.BLOCK_END();
 
   } else {
@@ -827,6 +883,11 @@ void action(GyverPortal& ui) {
     mydata.alarm_count++;
   }
   if (ui.click("buzzer_test")) buzzer_test_cmd = buzzer_testing ? 2 : 1;
+  if (ui.click("log_verbose")) {
+    log_verbose = ui.getBool("log_verbose");
+    log_add('I', "Verbose log %s", log_verbose ? "on" : "off");
+  }
+  if (ui.click("log_clear")) log_clear();
   if (ui.clickInt("reboot_enable", mydata.reboot_enable));
   clickClamp("reboot_hour", mydata.reboot_hour, 0, 23);
   clickClamp("reboot_min", mydata.reboot_minute, 0, 59);

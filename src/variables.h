@@ -124,8 +124,10 @@ GyverPortal ui(&LittleFS);
 char webPass[32] = "admin";
 bool curReqAuth = false;      // текущий HTTP-запрос пришёл от вошедшего браузера (cookie сессии), см. webui.h
 
-#define LOG_ENTRIES 20
-#define LOG_LINE_LEN 160
+// Журнал для вкладки «Лог»: последние LOG_ENTRIES записей. Отладочные записи анимаций и режимов
+// (A, S, D, T) идут только в Serial, пока на вкладке не включено «Подробно» — иначе вытеснят остальные
+#define LOG_ENTRIES 50
+#define LOG_LINE_LEN 128
 struct LogEntry {
   uint32_t time;
   char level;
@@ -134,6 +136,13 @@ struct LogEntry {
 LogEntry log_entries[LOG_ENTRIES];
 byte log_write_idx = 0;
 byte log_count = 0;
+volatile uint32_t log_seq = 0;      // растёт с каждой записью и очисткой (вкладка обновляется только при изменении)
+volatile bool log_verbose = false;  // сохранять и отладочные записи
+portMUX_TYPE logMux = portMUX_INITIALIZER_UNLOCKED;   // log_add вызывают задачи на обоих ядрах
+
+bool logIsDebug(char level) {
+  return level == 'A' || level == 'S' || level == 'D' || level == 'T';
+}
 
 void log_add(char level, const char* fmt, ...) {
   char buf[LOG_LINE_LEN];
@@ -142,13 +151,26 @@ void log_add(char level, const char* fmt, ...) {
   vsnprintf(buf, LOG_LINE_LEN, fmt, args);
   va_end(args);
   uint32_t now = millis();
-  log_entries[log_write_idx].time = now;
-  log_entries[log_write_idx].level = level;
-  strncpy(log_entries[log_write_idx].msg, buf, LOG_LINE_LEN - 1);
-  log_entries[log_write_idx].msg[LOG_LINE_LEN - 1] = 0;
+  Serial.printf("[%lu] %c: %s\n", now, level, buf);
+  if (logIsDebug(level) && !log_verbose) return;
+  portENTER_CRITICAL(&logMux);
+  LogEntry& e = log_entries[log_write_idx];
+  e.time = now;
+  e.level = level;
+  memcpy(e.msg, buf, LOG_LINE_LEN);
+  e.msg[LOG_LINE_LEN - 1] = 0;
   log_write_idx = (log_write_idx + 1) % LOG_ENTRIES;
   if (log_count < LOG_ENTRIES) log_count++;
-  Serial.printf("[%lu] %c: %s\n", now, level, buf);
+  log_seq++;
+  portEXIT_CRITICAL(&logMux);
+}
+
+void log_clear() {
+  portENTER_CRITICAL(&logMux);
+  log_write_idx = 0;
+  log_count = 0;
+  log_seq++;
+  portEXIT_CRITICAL(&logMux);
 }
 
 #if !defined(IN_14) && !defined(IN_18) && !defined(IV_13) && !defined(IV_20)
@@ -1131,10 +1153,6 @@ byte scan_count = 0;
 int optemperature, oppressure, ophumidity;
 bool owm_valid = false;               // погода хотя бы раз получена (0 °C — тоже значение)
 volatile bool owm_request = false;    // запросить погоду в networkTask (кнопка в настройках)
-volatile bool readme_request = false; // загрузить README в networkTask (вкладка Readme)
 byte dots_anim_cur = 0;               // текущая анимация точек IV (при «случайной» — меняется, настройку не трогает)
 int usdRubRate;
 bool ap_show_scroll = false;
-String readmeCache;
-unsigned long readmeFetchTime = 0;
-bool readmeOk = false;

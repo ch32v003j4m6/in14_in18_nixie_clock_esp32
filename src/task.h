@@ -1,6 +1,5 @@
 void getTemp2(byte i);
 void narodmonUpdate(bool force = false);
-void fetchReadme();
 void updateCryptoRates();
 
 static byte hue = 0;
@@ -437,10 +436,6 @@ void networkTask(void* pvParameters) {
       }
       if (online) firstOnline = false;
 
-      if (readme_request && online) {
-        readme_request = false;
-        fetchReadme();
-      }
     }
     vTaskDelay((time_synced ? 1000 : 250) / portTICK_PERIOD_MS);
   }

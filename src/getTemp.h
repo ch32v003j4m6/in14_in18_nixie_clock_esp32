@@ -80,18 +80,6 @@ String urlEncode(const char* s) {
   return out;
 }
 
-// README с GitHub для вкладки Readme: загружается здесь (networkTask), страница только показывает готовый текст
-void fetchReadme() {
-  String txt = httpGETRequest("https://raw.githubusercontent.com/ch32v003j4m6/in14_in18_nixie_clock_esp32/main/README.md");
-  bool ok = txt.length() > 2 && txt != "{}";   // httpGETRequest при ошибке возвращает "{}"
-  if (!ok) txt = "Failed to fetch README from GitHub";
-  if (srcMutex) xSemaphoreTake(srcMutex, portMAX_DELAY);
-  readmeCache = txt;
-  readmeFetchTime = millis();
-  readmeOk = ok;
-  if (srcMutex) xSemaphoreGive(srcMutex);
-}
-
 void narodmonRetryLater(const char* msg) {
   narodSetStatus(msg);
   narodmonTimer.setInterval(NARODMON_RETRY_INTERVAL);
