@@ -255,6 +255,19 @@ void test_bright_anim_ping_pong() {
   TEST_ASSERT_EQUAL_UINT8(5, waveIndex(5, false));
 }
 
+// Случайные вспышки: лампа не вспыхивает снова, пока импульс не затух хотя бы на 60 %
+void test_random_flash_gap() {
+  defaultBap();
+  const uint32_t lo = bap.attackUs + bap.decayUs * 3 / 5;
+  TEST_ASSERT_EQUAL_UINT32(lo, randomFlashGapUs(0, bap));
+  TEST_ASSERT_EQUAL_UINT32(lo + BANIM_RANDOM_SPREAD_MS * 1000UL - 1, randomFlashGapUs(BANIM_RANDOM_SPREAD_MS * 1000UL - 1, bap));
+  TEST_ASSERT_EQUAL_UINT32(lo, randomFlashGapUs(BANIM_RANDOM_SPREAD_MS * 1000UL, bap));
+  for (uint32_t r = 1; r < 4000000000UL; r += 123456789UL) {
+    uint32_t g = randomFlashGapUs(r, bap);
+    TEST_ASSERT_TRUE(g >= lo && g < lo + BANIM_RANDOM_SPREAD_MS * 1000UL);
+  }
+}
+
 void test_volume() {
   TEST_ASSERT_EQUAL_UINT16(0, buzzerDuty(0));
   TEST_ASSERT_EQUAL_UINT16(2048, buzzerDuty(100));   // 50 % скважности — максимум
@@ -284,6 +297,7 @@ int main(int, char**) {
   RUN_TEST(test_bright_anim_pulse);
   RUN_TEST(test_bright_anim_retrigger);
   RUN_TEST(test_bright_anim_ping_pong);
+  RUN_TEST(test_random_flash_gap);
   RUN_TEST(test_volume);
   return UNITY_END();
 }

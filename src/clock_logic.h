@@ -108,7 +108,11 @@ inline void tzPosix(byte idx, char* out, int n)
 #define BANIM_WAVE_LTR        1   // волна 0 → 5 каждую секунду
 #define BANIM_WAVE_PING_PONG  2   // нечётная секунда 0 → 5, чётная 5 → 0
 #define BANIM_CHANGED_DIGITS  3   // вспыхивают только лампы, где сменилась цифра
-#define BANIM_MODES           4
+#define BANIM_RANDOM_FLASH    4   // лампы вспыхивают и гаснут до фона в случайные моменты, каждая сама по себе
+#define BANIM_RANDOM_MODE     5   // случайный: раз в минуту (в начале минуты) — другой из режимов выше
+#define BANIM_MODES           6
+
+#define BANIM_RANDOM_SPREAD_MS 1500   // случайная часть паузы между вспышками одной лампы
 
 #define BANIM_LUT 256             // таблица затухания (1 − t)^power, 257 точек, линейная интерполяция
 
@@ -203,6 +207,14 @@ inline uint16_t tubeAnimUpdate(TubeAnim& a, uint32_t nowUs, const BrightAnimPara
   }
   a.cur = p.baseQ15;   // после затухания — фон
   return a.cur;
+}
+
+// Случайные вспышки: через сколько после своей вспышки лампа вспыхнет снова. Не раньше, чем импульс
+// почти затух (разгорание + 60 % затухания), плюс случайная часть до BANIM_RANDOM_SPREAD_MS. rnd — любое
+// случайное число (esp_random)
+inline uint32_t randomFlashGapUs(uint32_t rnd, const BrightAnimParams& p)
+{
+  return p.attackUs + p.decayUs * 3 / 5 + (rnd % (BANIM_RANDOM_SPREAD_MS * 1000UL));
 }
 
 // Порядковый номер лампы в волне (0 — первая): rtl — справа налево

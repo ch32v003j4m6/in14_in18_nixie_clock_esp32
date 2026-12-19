@@ -63,8 +63,8 @@ const char* DISPLAY_DATA_LABEL[] = {"Данные дисплея", "Display data
 const char* DISPLAY_DATA_SHOW_SWITCH[] = {"Автопоказ", "Auto show"};
 const char* WAVE_LABEL[] = {"Анимация яркости:", "Brightness animation:"};
 const char* WAVE_MODE_NAME[] = {"Режим:", "Mode:"};
-const char* WAVE_MODE_ARRAY[] = {"Волна справа налево,Волна слева направо,Волна туда-обратно,Вспышка сменившихся цифр",
-                                 "Wave right to left,Wave left to right,Wave ping-pong,Flash changed digits"};
+const char* WAVE_MODE_ARRAY[] = {"Волна справа налево,Волна слева направо,Волна туда-обратно,Вспышка сменившихся цифр,Случайные вспышки,Случайный",
+                                 "Wave right to left,Wave left to right,Wave ping-pong,Flash changed digits,Random flashes,Random"};
 const char* WAVE_MIN_NAME[] = {"Яркость фона, %:", "Background brightness, %:"};
 const char* WAVE_PEAK_NAME[] = {"Яркость пика, %:", "Peak brightness, %:"};
 const char* WAVE_ATTACK_NAME[] = {"Разгорание, мс:", "Rise, ms:"};

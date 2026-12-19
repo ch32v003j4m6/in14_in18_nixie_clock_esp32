@@ -13,7 +13,9 @@
 // режимы решают, когда запускать импульсы:
 //   волна (справа налево / слева направо / туда-обратно) — в начале секунды лампе i назначается импульс
 //     через waveIndex · шаг; хвост предыдущей волны не сбрасывается, новый импульс разгорается с текущей яркости;
-//   вспышка изменившихся цифр — импульс сразу у ламп, где сменилась цифра.
+//   вспышка изменившихся цифр — импульс сразу у ламп, где сменилась цифра;
+//   случайные вспышки — у каждой лампы следующий импульс в случайный момент (randomFlashGapUs);
+//   случайный — раз в минуту другой из режимов выше (состояние ламп сохраняется, смена плавная).
 // Другой эффект цифр — без анимации (программный ШИМ выключен).
 // Синхронизация цифр (anim_sync): цифра лампы берётся из буфера актуального времени (npwmDigit) в момент
 // прихода к ней волны и держится в буфере отображения (shownDigit); точки и символы — без задержки.
@@ -132,6 +134,9 @@ void npwmTask(void* pv)
   uint32_t digit[6][NIXIE_WORDS], dots[6][NIXIE_WORDS], ex[NIXIE_WORDS];
   uint32_t shown[6][NIXIE_WORDS];           // буфер отображения: цифры, которые сейчас на лампах
   bool pending[6] = {false};                // назначен импульс волны
+  uint32_t flashAt[6] = {0};                // случайные вспышки: когда следующая
+  byte lastMode = 0xFF;
+  byte rndMode = 0xFF;                      // режим, выбранный «Случайным»
   uint32_t pendingAt[6] = {0};
   uint32_t last[NIXIE_WORDS];
   bool haveLast = false;
@@ -154,6 +159,7 @@ void npwmTask(void* pv)
       for (byte i = 0; i < 6; i++) { tubeAnimReset(tube[i], p); pending[i] = false; }
       fullQ = animQ = 32768;
       wasWanted = false;
+      lastMode = 0xFF;   // случайные вспышки — разбросать заново
       portENTER_CRITICAL(&npwmMux);
       memcpy(shown, npwmDigit, sizeof(shown));
       lastSeq = banimSecSeq;
@@ -205,6 +211,22 @@ void npwmTask(void* pv)
       portEXIT_CRITICAL(&npwmMux);
       bool wanted = banimWanted;
       byte mode = mydata.anim_mode;
+      if (mode == BANIM_RANDOM_MODE) {
+        // новый режим — в начале минуты (и сразу, если ещё не выбран); не тот же, что был
+        if (rndMode >= BANIM_RANDOM_MODE || (seq != lastSeq && sec == 0)) {
+          byte r = esp_random() % (BANIM_RANDOM_MODE - (rndMode < BANIM_RANDOM_MODE ? 1 : 0));
+          if (rndMode < BANIM_RANDOM_MODE && r >= rndMode) r++;
+          rndMode = r;
+        }
+        mode = rndMode;
+      } else {
+        rndMode = 0xFF;
+      }
+      if (mode != lastMode) {
+        lastMode = mode;
+        // первые случайные вспышки — вразброс в ближайшие полторы секунды, а не все лампы разом
+        for (byte i = 0; i < 6; i++) flashAt[i] = now + esp_random() % (BANIM_RANDOM_SPREAD_MS * 1000UL);
+      }
       bool wave = mode == BANIM_WAVE_RTL || mode == BANIM_WAVE_LTR || mode == BANIM_WAVE_PING_PONG;
       bool sync = mydata.anim_sync && wave && wanted;
       brightAnimSetParams(p, mydata.wave_min, mydata.anim_peak, mydata.wave_attack, mydata.wave_decay, mydata.wave_step, mydata.anim_power);
@@ -257,6 +279,15 @@ void npwmTask(void* pv)
         }
         bool changed = !sameWords(shown[i], digit[i]);
         if (mode == BANIM_CHANGED_DIGITS && wanted && changed) tubeAnimTrigger(tube[i], now);   // вспышка
+        if (mode == BANIM_RANDOM_FLASH && wanted) {
+          int32_t until = (int32_t)(flashAt[i] - now);
+          if (until <= 0) {
+            tubeAnimTrigger(tube[i], now);
+            flashAt[i] = now + randomFlashGapUs(esp_random(), p);
+          } else if ((uint32_t)until > p.attackUs + p.decayUs + BANIM_RANDOM_SPREAD_MS * 1000UL) {
+            flashAt[i] = now;   // параметры уменьшили — не ждать по старым
+          }
+        }
         if (!sync && changed) memcpy(shown[i], digit[i], sizeof(shown[i]));   // без синхронизации — сразу
         uint32_t lvl = tubeAnimUpdate(tube[i], now, p);
         // плавный вход / выход (с компенсацией смены общей яркости)
