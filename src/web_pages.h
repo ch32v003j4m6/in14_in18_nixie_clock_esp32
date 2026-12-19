@@ -43,7 +43,7 @@ GP.THEME(GP_DARK);
     M_BOX(GP_CENTER, gpLabel(SETTING_TIME_NAME[mydata.lng]););
     GP.HR();
     M_BOX(GP_LEFT, gpLabel(SETTING_NTP_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpText("ntp", "Ntp", mydata.NTPserver, "100%");););
-    M_BOX(GP_LEFT, gpLabel(SETTING_TIMEZONE_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("timeZone", SETTING_TIMEZONE_GMT, mydata.GMT + 12, 0);););
+    M_BOX(GP_LEFT, gpLabel(SETTING_TIMEZONE_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("timeZone", TZ_NAMES[mydata.lng], mydata.tz_idx, 0);););
     M_BOX(GP_CENTER, gpButtonMini("sntp_btn", SETTING_NTP_SYNC_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
     
   M_BOX(GP_LEFT, gpLabel(SETTING_NTP_PERIODIC[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("ntp_sync_enable", mydata.ntp_sync_enable, GP_BLUE);););

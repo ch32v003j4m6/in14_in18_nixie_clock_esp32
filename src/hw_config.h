@@ -2,9 +2,8 @@
 // Часть сборки одним файлом: подключается из main.cpp в указанном там порядке.
 
 #include <Arduino.h>
-#include <NTPClient.h>
+#include <esp_sntp.h>
 #include "time.h"
-#include <WiFiUdp.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <ESPmDNS.h>

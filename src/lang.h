@@ -26,7 +26,9 @@ const char* SETTING_WIFI_FORGET_BTN[] = {"Забыть WiFi", "Forget WiFi"};
 const char* SETTING_TIME_NAME[] = {"Настройка времени", "Time setting"};
 const char* SETTING_NTP_NAME[] = {"Сервер NTP:", "Server NTP:"};
 const char* SETTING_TIMEZONE_NAME[] = {"Часовой пояс:", "Time zone:"};
-const char* SETTING_TIMEZONE_GMT = "GMT-12,GMT-11,GMT-10,GMT-9,GMT-8,GMT-7,GMT-6,GMT-5,GMT-4,GMT-3,GMT-2,GMT-1,GMT+0,GMT+1,GMT+2,GMT+3,GMT+4,GMT+5,GMT+6,GMT+7,GMT+8,GMT+9,GMT+10,GMT+11,GMT+12";
+// часовые пояса: порядок — как TZ_POSIX в clock_logic.h, затем UTC-12..UTC+12
+const char* TZ_NAMES[] = {"Калининград (UTC+2),Москва / Минск (UTC+3),Самара (UTC+4),Екатеринбург (UTC+5),Омск (UTC+6),Новосибирск / Красноярск (UTC+7),Иркутск (UTC+8),Якутск (UTC+9),Владивосток (UTC+10),Магадан (UTC+11),Камчатка (UTC+12),UTC-12,UTC-11,UTC-10,UTC-9,UTC-8,UTC-7,UTC-6,UTC-5,UTC-4,UTC-3,UTC-2,UTC-1,UTC+0,UTC+1,UTC+2,UTC+3,UTC+4,UTC+5,UTC+6,UTC+7,UTC+8,UTC+9,UTC+10,UTC+11,UTC+12",
+                          "Kaliningrad (UTC+2),Moscow / Minsk (UTC+3),Samara (UTC+4),Yekaterinburg (UTC+5),Omsk (UTC+6),Novosibirsk / Krasnoyarsk (UTC+7),Irkutsk (UTC+8),Yakutsk (UTC+9),Vladivostok (UTC+10),Magadan (UTC+11),Kamchatka (UTC+12),UTC-12,UTC-11,UTC-10,UTC-9,UTC-8,UTC-7,UTC-6,UTC-5,UTC-4,UTC-3,UTC-2,UTC-1,UTC+0,UTC+1,UTC+2,UTC+3,UTC+4,UTC+5,UTC+6,UTC+7,UTC+8,UTC+9,UTC+10,UTC+11,UTC+12"};
 const char* SETTING_NTP_SYNC_BTN[] = {"Синхронизовать", "Synchronize"};
 const char* SETTING_NTP_PERIODIC[] {"Периодическая синхронизация", "Periodic sync"};
 const char* SETTING_NTP_PERIODIC_LABEL[] {"Интервал (мин)", "Interval (min)"};const char* SETTING_OP_NAME[] = {"OpenWeatherMap.org", "OpenWeatherMap.org"};

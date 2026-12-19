@@ -24,7 +24,6 @@ timerMinim mooveNixie(100);
 timerMinim ChangeCathodeTimer(60);
 timerMinim SwitchDisplayTimer(40);
 timerMinim SensorSelectTimer(3000);
-timerMinim NtpSyncTimer(3600000);
 timerMinim OwmUpdateTimer(300000);
 timerMinim CoinUpdateTimer(600000);
 timerMinim buzzerTimer(150);
@@ -51,9 +50,6 @@ volatile unsigned long alarm_start_ms = 0;
 volatile unsigned long alarm_note_start_ms = 0;
 volatile unsigned long loop2_heartbeat_ms = 0;
 
-// Определение NTP-клиента для получения времени
-WiFiUDP ntpUDP;
-NTPClient timeClient(ntpUDP,"pool.ntp.org", 7);//"pool.ntp.org"
 
 typedef struct {
    const uint16_t min;
@@ -222,10 +218,6 @@ boolean lamp_percent_hv32 = false;
 boolean timeon = true;
 volatile uint32_t second_ticks = 0;
 portMUX_TYPE secondTimerMux = portMUX_INITIALIZER_UNLOCKED;
-// Время от NTP (networkTask, ядро 0) передаётся в loop1 через эти поля под secondTimerMux,
-// чтобы часы/минуты/секунды менял только loop1 и не было гонки с calculateTime()
-bool time_pending = false;
-int pend_h, pend_m, pend_s, pend_day, pend_month, pend_year;
 
 int pricebtc, priceeth;
 int sensorDisplayValue = 0;
@@ -302,12 +294,11 @@ bool led_preview = false;
 uint32_t led_preview_start = 0;
 byte led_preview_pct = 0;
 
-// Время: синхронизировано ли с NTP (до первой удачной синхронизации на IV показываются прочерки)
+// Время: синхронизированы ли системные часы по SNTP (до этого на IV показываются прочерки,
+// а часы идут от секундного таймера); часы/минуты/секунды выставляет только loop1
 volatile bool time_synced = false;
 volatile bool ntp_request = false;
-volatile bool narod_request = false; // опросить narodmon сейчас (кнопка, смена ключа/ID) — делает networkTask // запросить внеочередную синхронизацию (обрабатывает networkTask)
-bool ntp_begun = false;
-SemaphoreHandle_t ntpMutex = NULL;
+volatile bool narod_request = false; // опросить narodmon сейчас (кнопка, смена ключа/ID) — делает networkTask
 
 // narodmon.ru: датчики прибора находятся автоматически, вид определяется по коду type / единице
 enum { NK_OTHER, NK_TEMP, NK_HUM, NK_PRESS, NK_SIGNAL };

@@ -3,6 +3,7 @@
 //   pio test -e native        (test/test_logic)
 #pragma once
 #include <stdint.h>
+#include <stdio.h>
 #ifndef ARDUINO
 typedef uint8_t byte;
 #endif
@@ -40,6 +41,37 @@ inline byte weekdayMon0(int d, int m0, int y2)
   if (m < 3) y--;
   int w = (y + y / 4 - y / 100 + y / 400 + t[(m - 1) % 12] + d) % 7;   // 0 — воскресенье
   return (w + 6) % 7;
+}
+
+// ---------- часовые пояса ----------
+// Правила POSIX TZ для системного времени (SNTP), без перехода на летнее время.
+// Индекс пояса: 0..TZ_NAMED-1 — пояса России (названия в lang.h, TZ_NAMES), дальше — UTC-12..UTC+12.
+#define TZ_NAMED 11
+#define TZ_COUNT (TZ_NAMED + 25)
+static const char* const TZ_POSIX[TZ_NAMED] = {
+  "EET-2",
+  "MSK-3",
+  "SAMT-4",
+  "YEKT-5",
+  "OMST-6",
+  "KRAT-7",
+  "IRKT-8",
+  "YAKT-9",
+  "VLAT-10",
+  "MAGT-11",
+  "PETT-12",
+};
+
+// Индекс пояса «UTC+g» (g = -12..12)
+inline byte tzIndexForGmt(int g) { return TZ_NAMED + 12 + (g < -12 ? -12 : g > 12 ? 12 : g); }
+
+// Строка TZ для setenv("TZ"): у POSIX знак смещения обратный (UTC+7 -> "UTC-7")
+inline void tzPosix(byte idx, char* out, int n)
+{
+  if (idx < TZ_NAMED) { snprintf(out, n, "%s", TZ_POSIX[idx]); return; }
+  if (idx >= TZ_COUNT) idx = tzIndexForGmt(0);
+  int g = idx - TZ_NAMED - 12;
+  snprintf(out, n, "UTC%+d", -g);
 }
 
 // ---------- уровни яркости ----------

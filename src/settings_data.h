@@ -3,7 +3,7 @@
 
 #define BRIGHT_MAX_LEVELS 8   // максимум уровней яркости индикаторов
 #define NAROD_MAX 8           // максимум датчиков narodmon с одного прибора
-#define CFG_VER 7             // версия миграции настроек (поле cfg_ver)
+#define CFG_VER 8             // версия миграции настроек (поле cfg_ver)
 
 #define ALARM_MAX 6
 struct AlarmCfg {
@@ -98,6 +98,7 @@ struct Data {
   byte clean_enable;                        // 1 — включена
   byte clean_hour, clean_minute;            // время запуска
   byte clean_minutes;                       // длительность, мин (1..60)
+  byte tz_idx;                              // часовой пояс (cfg_ver 8): индекс в TZ_POSIX / UTC±N (clock_logic.h)
 };
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));

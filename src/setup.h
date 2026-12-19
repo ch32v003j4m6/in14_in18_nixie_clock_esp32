@@ -4,11 +4,9 @@
 void setup()
 {
   setCpuFrequencyMhz(240);
-  ntpMutex = xSemaphoreCreateMutex();
   srcMutex = xSemaphoreCreateMutex();
   init_timers();
   Serial.begin(115200);
-  NtpSyncTimer.stop();
   OwmUpdateTimer.stop();
   CoinUpdateTimer.stop();
   
@@ -61,6 +59,7 @@ memset(log_entries, 0, sizeof(log_entries));
   // значения по умолчанию только для новых настроек: GMT+0 и конец отключения 00:00 — допустимый выбор
   if (freshSettings) {
     mydata.GMT = 7;
+    mydata.tz_idx = tzIndexForGmt(7);
     if (mydata.offtime_end_h == 0 && mydata.offtime_end_m == 0) mydata.offtime_end_h = 8;
   }
   if (mydata.autoshow_slots == 0) {
@@ -173,14 +172,7 @@ memset(log_entries, 0, sizeof(log_entries));
   second = 00;
   if (mydata.anim_change_sec == 0) mydata.anim_change_sec = 30;
 
-  if (WiFi.status() == WL_CONNECTED) {
-    log_add('I', "NTP init update");
-    NTPClientUpdate(true);   // при неудаче networkTask повторит через 3 с
-  } else {
-    log_add('W', "WiFi not connected, skipping NTP init");
-  }
-  NtpSyncTimer.setInterval(mydata.ntp_sync_interval * 60000UL);
-  NtpSyncTimer.start();
+  // синхронизацию времени (SNTP) запускает networkTask, как только есть WiFi (ntpService в tasks.h)
   SwitchDisplayTimer.stop();
 
   // погода, курсы и narodmon — первым проходом networkTask, загрузка их не ждёт

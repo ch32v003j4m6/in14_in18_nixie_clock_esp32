@@ -109,11 +109,8 @@ void action(GyverPortal& ui) {
       if (scan_list_idx < scan_count) strlcpy(mydata.ssid, scan_ssids[scan_list_idx].c_str(), sizeof(mydata.ssid));
     }
   if (ui.click("timeZone")) {
-    int new_gmt = constrain(ui.getInt("timeZone") - 12, -12, 12);
-    // сразу сдвинуть час (с переходом через полночь), точное время и дату даст NTP
-    hour = ((hour + new_gmt - mydata.GMT) % 24 + 24) % 24;
-    mydata.GMT = new_gmt;
-    ntp_request = true;   // networkTask выставит новое смещение и синхронизирует время
+    mydata.tz_idx = constrain(ui.getInt("timeZone"), 0, TZ_COUNT - 1);
+    ntp_request = true;   // networkTask применит пояс (время на лампах сменится в ту же секунду) и синхронизирует
   }
     clickClamp("lng", mydata.lng, 0, 1);
     if (ui.clickInt("seconds_switch", mydata.seconds_switch)) {};

@@ -1,55 +1,35 @@
-// Время: синхронизация по NTP, ход часов и смена даты
+// Время: синхронизация системных часов по SNTP (встроенный клиент ESP-IDF), часовой пояс, ход часов
 // Часть сборки одним файлом: подключается из main.cpp в указанном там порядке.
+//
+// SNTP сам опрашивает сервер в фоне (интервал — из настроек) и выставляет системные часы, часовой пояс
+// применяет библиотека (TZ). loop1 каждую секунду берёт из системных часов
+// местное время (см. loop1.h); до первой синхронизации часы идут от секундного таймера (calculateTime).
 
-// Синхронизация времени по NTP. Время меняется только при удачном ответе сервера:
-// при неудаче NTPClient возвращает время от millis() (например 07:00 при GMT+7), его брать нельзя.
-// force — запросить сервер сразу, иначе NTPClient сам решает по своему интервалу.
-bool TimeUpdate(bool force = false)
-{
-  if (ntpMutex) xSemaphoreTake(ntpMutex, portMAX_DELAY);
-  if (!ntp_begun) {
-    timeClient.begin();
-    ntp_begun = true;
-  }
-  bool ok = (force || !time_synced) ? timeClient.forceUpdate() : timeClient.update();
-  unsigned long epoch = timeClient.getEpochTime();           // уже со смещением часового пояса
-  long offset = 3600L * mydata.GMT;
-  bool valid = ok && (long)(epoch - offset) >= 1700000000L;  // не раньше ноября 2023
-  if (valid) {
-    time_t t = (time_t)epoch;
-    struct tm* tmv = gmtime(&t);
-    if (tmv) {
-      // новое время забирает loop1 (см. loop1.h); накопленные тики секундного таймера сбрасываются,
-      // а сам таймер начинает отсчёт заново — иначе после загрузки часы спешат на время подключения к WiFi
-      portENTER_CRITICAL(&secondTimerMux);
-      pend_h = tmv->tm_hour;
-      pend_m = tmv->tm_min;
-      pend_s = tmv->tm_sec;
-      pend_day = tmv->tm_mday;
-      pend_month = tmv->tm_mon;
-      pend_year = tmv->tm_year % 100;
-      time_pending = true;
-      second_ticks = 0;
-      portEXIT_CRITICAL(&secondTimerMux);
-      if (Timer1_Cfg) timerWrite(Timer1_Cfg, 0);
-      time_synced = true;
-    } else {
-      valid = false;
-    }
-  }
-  if (ntpMutex) xSemaphoreGive(ntpMutex);
-  if (valid) log_add('I', "NTP time %02d:%02d:%02d %02d.%02d.%02d GMT%+d server=%s", pend_h, pend_m, pend_s, pend_day, pend_month + 1, pend_year, mydata.GMT, mydata.NTPserver);
-  else log_add('W', "NTP update failed (server=%s)", mydata.NTPserver);
-  return valid;
-}
+static char sntp_server[40];            // sntp_setservername хранит указатель: своя копия адреса
+static volatile bool sntp_got = false;  // пришёл ответ сервера (колбэк из задачи tcpip)
 
-bool NTPClientUpdate(bool force = false)
+static void sntpSyncCb(struct timeval* tv) { sntp_got = true; }
+
+// Строка TZ текущего пояса
+void tzString(char* out, int n) { tzPosix(mydata.tz_idx, out, n); }
+
+// (Пере)запуск SNTP с текущими настройками: сервер, часовой пояс, интервал. Первый запрос — сразу.
+// Вызывается только из networkTask.
+void sntpApply()
 {
-  if (ntpMutex) xSemaphoreTake(ntpMutex, portMAX_DELAY);
-  timeClient.setPoolServerName(mydata.NTPserver);
-  timeClient.setTimeOffset(3600 * mydata.GMT);
-  if (ntpMutex) xSemaphoreGive(ntpMutex);
-  return TimeUpdate(force);
+  char tz[48];
+  tzString(tz, sizeof(tz));
+  setenv("TZ", tz, 1);
+  tzset();
+  if (sntp_enabled()) sntp_stop();
+  strlcpy(sntp_server, mydata.NTPserver[0] ? mydata.NTPserver : "pool.ntp.org", sizeof(sntp_server));
+  sntp_setoperatingmode(SNTP_OPMODE_POLL);
+  sntp_setservername(0, sntp_server);
+  // без периодической синхронизации — раз в сутки (часы без неё за сутки уходят на секунды)
+  sntp_set_sync_interval((uint32_t)(mydata.ntp_sync_enable ? mydata.ntp_sync_interval : 1440) * 60000UL);
+  sntp_set_time_sync_notification_cb(sntpSyncCb);
+  sntp_init();
+  log_add('I', "SNTP start server=%s tz=%s interval=%d min", sntp_server, tz, mydata.ntp_sync_enable ? mydata.ntp_sync_interval : 1440);
 }
 
 // Смена даты в полночь (между синхронизациями NTP дату больше никто не обновляет)

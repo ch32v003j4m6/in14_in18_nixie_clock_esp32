@@ -97,6 +97,7 @@ void migrateV4();
 void migrateV5();
 void migrateV6();
 void migrateV7();
+void migrateV8();
 
 // Миграция старых настроек этой прошивки (новые поля в конце структуры пришли нулями)
 bool migrateSettings()
@@ -110,6 +111,7 @@ bool migrateSettings()
   if (from >= 2 && from < 5) migrateV5();   // v2 и уровни по умолчанию уже дают новую шкалу
   if (from >= 1 && from < 6) migrateV6();   // то же для v1
   if (from < 7) migrateV7();
+  if (from < 8) migrateV8();
   mydata.cfg_ver = CFG_VER;
   log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d, alarms=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels, mydata.alarm_count);
   return true;
@@ -161,6 +163,12 @@ void migrateV7()
   mydata.clean_hour = 3;
   mydata.clean_minute = 0;
   mydata.clean_minutes = 10;
+}
+
+// v8: время через системный SNTP; часовой пояс — из списка, прежний GMT±N -> «UTC±N»
+void migrateV8()
+{
+  mydata.tz_idx = tzIndexForGmt(mydata.GMT);
 }
 
 // v3: несколько будильников — прежний единственный становится первым
@@ -279,5 +287,6 @@ bool sanitizeSettings()
   if (mydata.clean_hour > 23) { mydata.clean_hour = 3; changed = true; }
   if (mydata.clean_minute > 59) { mydata.clean_minute = 0; changed = true; }
   if (mydata.clean_minutes < 1 || mydata.clean_minutes > 60) { mydata.clean_minutes = 10; changed = true; }
+  if (mydata.tz_idx >= TZ_COUNT) { mydata.tz_idx = tzIndexForGmt(mydata.GMT); changed = true; }
   return changed;
 }

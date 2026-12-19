@@ -1,6 +1,9 @@
 // Тесты чистой логики часов (src/clock_logic.h) на компьютере: pio test -e native
 #include <unity.h>
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
 #include "clock_logic.h"
 
 void setUp() {}
@@ -107,6 +110,45 @@ void test_led_lum() {
   }
 }
 
+// смещение местного времени от UTC в минутах для пояса idx (через TZ, как на часах)
+static int tzOffsetMin(byte idx, time_t at) {
+  char tz[48];
+  tzPosix(idx, tz, sizeof(tz));
+  setenv("TZ", tz, 1);
+  tzset();
+  struct tm l;
+  localtime_r(&at, &l);
+  struct tm u;
+  gmtime_r(&at, &u);
+  int d = (l.tm_hour - u.tm_hour) * 60 + (l.tm_min - u.tm_min);
+  int dd = l.tm_mday - u.tm_mday;
+  if (dd > 1) dd = -1;      // через границу месяца
+  if (dd < -1) dd = 1;
+  return d + dd * 24 * 60;
+}
+
+void test_timezones() {
+  const time_t winter = 1767225600;   // 01.01.2026 00:00 UTC
+  const time_t summer = 1782864000;   // 01.07.2026 00:00 UTC
+  const int expect[TZ_NAMED] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+  for (int i = 0; i < TZ_NAMED; i++) {
+    TEST_ASSERT_EQUAL_INT(expect[i] * 60, tzOffsetMin(i, winter));
+    TEST_ASSERT_EQUAL_INT(expect[i] * 60, tzOffsetMin(i, summer));   // летнего времени нет
+  }
+  for (int g = -12; g <= 12; g++) {
+    byte idx = tzIndexForGmt(g);
+    TEST_ASSERT_EQUAL_INT(g * 60, tzOffsetMin(idx, winter));
+    TEST_ASSERT_EQUAL_INT(g * 60, tzOffsetMin(idx, summer));
+  }
+  TEST_ASSERT_EQUAL_UINT8(TZ_COUNT - 1, tzIndexForGmt(12));
+  TEST_ASSERT_EQUAL_UINT8(tzIndexForGmt(12), tzIndexForGmt(99));
+  char s[48];
+  tzPosix(tzIndexForGmt(7), s, sizeof(s));
+  TEST_ASSERT_EQUAL_STRING("UTC-7", s);
+  tzPosix(250, s, sizeof(s));          // мусор -> UTC+0
+  TEST_ASSERT_EQUAL_STRING("UTC+0", s);
+}
+
 void test_volume() {
   TEST_ASSERT_EQUAL_UINT16(0, buzzerDuty(0));
   TEST_ASSERT_EQUAL_UINT16(2048, buzzerDuty(100));   // 50 % скважности — максимум
@@ -131,6 +173,7 @@ int main(int, char**) {
   RUN_TEST(test_time_in_range);
   RUN_TEST(test_levels);
   RUN_TEST(test_led_lum);
+  RUN_TEST(test_timezones);
   RUN_TEST(test_volume);
   return UNITY_END();
 }

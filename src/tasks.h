@@ -46,27 +46,33 @@ void vemlTask(void* pvParameters) {
   }
 }
 
-// NTP: до первой удачной синхронизации — попытка каждые 3 с, дальше по интервалу из настроек.
-// Выполняется здесь, а не в loop1, чтобы ожидание ответа сервера не останавливало индикацию.
+// Время: запуск SNTP при подключении к WiFi и после смены настроек (ntp_request), журнал синхронизаций.
+// Запросы к серверу SNTP делает сам, в фоне.
 void ntpService() {
-  static uint32_t lastTry = 0;
-  if (WiFi.status() != WL_CONNECTED) return;
-  uint32_t now = millis();
-  if (!time_synced || ntp_request) {
-    if (lastTry != 0 && now - lastTry < 3000UL && !ntp_request) return;
-    lastTry = now;
+  static bool started = false;
+  static uint32_t startMs = 0;
+  static bool warned = false;
+  if (WiFi.status() == WL_CONNECTED && (!started || ntp_request)) {
     ntp_request = false;
-    if (NTPClientUpdate(true) && mydata.ntp_sync_enable) {
-      NtpSyncTimer.setInterval(mydata.ntp_sync_interval * 60000UL);
-      NtpSyncTimer.start();
-    }
-    return;
+    started = true;
+    startMs = millis();
+    warned = false;
+    sntpApply();
   }
-  if (mydata.ntp_sync_enable && NtpSyncTimer.isReady()) {
-    log_add('I', "NTP sync");
-    NTPClientUpdate(true);
-    NtpSyncTimer.setInterval(mydata.ntp_sync_interval * 60000UL);
-    NtpSyncTimer.start();
+  if (sntp_got) {
+    sntp_got = false;
+    time_t now = time(nullptr);
+    if (now >= 1700000000L) {   // не раньше ноября 2023
+      time_synced = true;
+      struct tm t;
+      localtime_r(&now, &t);
+      log_add('I', "NTP time %02d:%02d:%02d %02d.%02d.%02d server=%s", t.tm_hour, t.tm_min, t.tm_sec,
+              t.tm_mday, t.tm_mon + 1, t.tm_year % 100, sntp_server);
+    }
+  }
+  if (started && !time_synced && !warned && millis() - startMs > 30000UL) {
+    warned = true;
+    log_add('W', "NTP: no answer for 30 s (server=%s)", sntp_server);
   }
 }
 
@@ -75,14 +81,21 @@ void networkTask(void* pvParameters) {
     ntpService();
     if (alarm_state != ALARM_PLAYING && buzzer_state != ACTIVE) {
       static bool firstOnline = true;   // первый запрос погоды и курсов — сразу после подключения
-      bool online = WiFi.status() == WL_CONNECTED;
+      // первые секунды после подключения сеть ещё не отвечает (запросы дают HTTP -1): начинать
+      // после синхронизации времени (SNTP — признак, что сеть работает), но не позже чем через 20 с
+      static bool wasLinked = false;
+      static uint32_t onlineSince = 0;
+      bool linked = WiFi.status() == WL_CONNECTED;
+      if (linked && !wasLinked) onlineSince = millis();
+      wasLinked = linked;
+      bool online = linked && (time_synced || millis() - onlineSince > 20000UL);
       if (online && (owm_request || firstOnline || OwmUpdateTimer.isReady()) && strlen(mydata.owMapApiKey) > 0 && strlen(mydata.owCity) > 0) {
         log_add('I', "OWM update");
         getTemp2(0);
       }
-      owm_request = false;
+      if (online) owm_request = false;
 
-      if (strlen(mydata.NarodmoonApi) > 0 && strlen(mydata.NarodmoonID) > 0) {
+      if (online && strlen(mydata.NarodmoonApi) > 0 && strlen(mydata.NarodmoonID) > 0) {
         bool force = narod_request;
         narod_request = false;
         narodmonUpdate(force);

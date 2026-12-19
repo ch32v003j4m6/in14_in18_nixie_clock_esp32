@@ -250,20 +250,30 @@ void prepareDisplayTarget(byte targetDisplay)
 
   uint32_t ticks = 0;
   portENTER_CRITICAL(&secondTimerMux);
-  if (time_pending) {   // новое время от NTP (см. TimeUpdate)
-    hour = pend_h;
-    minute = pend_m;
-    second = pend_s;
-    dayOfMonth = pend_day;
-    month = pend_month;
-    year = pend_year;
-    time_pending = false;
-  }
   ticks = second_ticks;
   second_ticks = 0;
   portEXIT_CRITICAL(&secondTimerMux);
+  if (time_synced) {
+    // системные часы (SNTP и часовой пояс): новая секунда — когда они её сменили,
+    // поэтому смена цифр совпадает с началом секунды точнее, чем по своему таймеру
+    static time_t lastEpoch = 0;
+    time_t nowT = time(nullptr);
+    ticks = (nowT != lastEpoch) ? 1 : 0;
+    if (ticks) {
+      lastEpoch = nowT;
+      struct tm t;
+      localtime_r(&nowT, &t);
+      hour = t.tm_hour;
+      minute = t.tm_min;
+      second = t.tm_sec;
+      dayOfMonth = t.tm_mday;
+      month = t.tm_mon;
+      year = t.tm_year % 100;
+    }
+  } else {
+    for (uint32_t k = 0; k < ticks; k++) calculateTime();   // до синхронизации — от секундного таймера
+  }
   if (ticks > 0) {
-    while (ticks--) calculateTime();
 
     if (display == 0 && timeon) {
       if (second % 2 == 0) {
@@ -320,7 +330,7 @@ void prepareDisplayTarget(byte targetDisplay)
 
   WiFiAutoReconnectFromAP();
 
-  // синхронизация NTP (первая и периодическая) — в networkTask, см. ntpService()
+  // синхронизация времени (SNTP) — в фоне, запуск и журнал — networkTask, см. ntpService()
 
     vTaskDelay(1);
   }
