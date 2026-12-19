@@ -217,17 +217,33 @@ bool clickClamp(const char* name, T& v, long lo, long hi) {
   return true;
 }
 
+void alarmDefaults(AlarmCfg& a);   // setup.h
+
+// JS для живого обновления кнопки «Старт / Стоп» (через скрытый _eval в GP.UPDATE)
+String testButtonJs(const char* id, bool playing) {
+  String js = F("var b=getEl('");
+  js += id;
+  js += F("');if(b){b.innerHTML='");
+  js += playing ? ALARM_TEST_STOP[mydata.lng] : ALARM_TEST_START[mydata.lng];
+  js += F("';b.style.background='");
+  js += FPSTR(playing ? GP_RED : GP_GREEN);
+  js += F("';}");
+  return js;
+}
+
 void build() {
   GP.BUILD_BEGIN(500);
   GP.THEME(GP_DARK);
 // .spinBtn: у кнопок «−»/«+» спиннера браузер добавляет свои отступы, и в узкой кнопке знак уезжает вбок
 GP.TAG_RAW(F("style"), F("label,input,select,button{font-size:16px!important;}.thinText{font-size:16px!important;}"
+  ".aldays{display:flex;flex-wrap:wrap;justify-content:space-between;width:100%;margin:2px 0 8px}"
+  ".alday{display:flex;flex-direction:column;align-items:center;min-width:40px}.alday label{margin:0!important}"
   ".spinBtn{padding:0!important;text-align:center!important;font-family:Arial,Helvetica,sans-serif!important;font-size:24px!important;line-height:1!important;}"));
 GP.THEME(GP_DARK);
   GP.TITLE(DEVICE_NAME[mydata.lng]);
   GP.PAGE_TITLE(PAGE_TITLE[mydata.lng]);
   GP.HR();
-  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct");
+  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct,altst,bztst");
   if (!curReqAuth) {
     GP.BLOCK_THIN_BEGIN();
     GP.FORM_BEGIN("/login");
@@ -400,29 +416,66 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
       GP.BLOCK_END();
     }
 
+    // Будильники: до ALARM_MAX, у каждого своё время, дни недели, мелодия, длительность и громкость
     GP.BLOCK_THIN_BEGIN();
     M_BOX(GP_CENTER, GP.LABEL(ALARM_LABEL[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(ALARM_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("alarm_enable", mydata.alarm_enable, GP_RED);););
-    GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(ALARM_TIME[mydata.lng]);
-      GP.SPINNER("alarm_hour", mydata.alarm_hour, 0, 23, 1, 0, GP_BLUE, "40px", 0);
-      GP.LABEL(":");
-      GP.SPINNER("alarm_min", mydata.alarm_minute, 0, 59, 1, 0, GP_BLUE, "40px", 0);
-    );
-    GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(ALARM_MELODY[mydata.lng]);
-      GP.SELECT("alarm_melody", ALARM_MELODY_OPTIONS[mydata.lng], mydata.alarm_melody_idx, 0, 0, 1);
-    );
-    GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(ALARM_DURATION[mydata.lng]);
-      M_BOX(GP_RIGHT, GP.SPINNER("alarm_duration", mydata.alarm_duration, 5, 120, 5, 0, GP_BLUE, "50px", 0););
-    );
-    GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(ALARM_VOLUME[mydata.lng]);
-      M_BOX(GP_RIGHT, GP.SPINNER("alarm_volume", mydata.alarm_volume, 0, 100, 5, 0, GP_BLUE, "50px", 0););
-    );
-    GP.BREAK();
+    if (mydata.alarm_count == 0) { M_BOX(GP_CENTER, GP.LABEL(ALARM_NONE[mydata.lng]);); }
+    for (byte i = 0; i < mydata.alarm_count && i < ALARM_MAX; i++) {
+      const AlarmCfg& a = mydata.alarms[i];
+      char id[12];
+      if (i) GP.HR();
+      M_BOX(GP_LEFT,
+        GP.LABEL(String(ALARM_LABEL[mydata.lng]) + " " + (i + 1));
+        M_BOX(GP_RIGHT, {
+          snprintf(id, sizeof(id), "al_en%d", i);
+          GP.SWITCH(id, a.enable, GP_RED);
+          snprintf(id, sizeof(id), "al_rm%d", i);
+          GP.BUTTON_MINI(id, "X", "", GP_RED, "30px", 0, 1);
+        });
+      );
+      M_BOX(GP_LEFT, GP.LABEL(ALARM_TIME[mydata.lng]); {
+        snprintf(id, sizeof(id), "al_h%d", i);
+        GP.SPINNER(id, a.hour, 0, 23, 1, 0, GP_BLUE, "40px", 0);
+        GP.LABEL(":");
+        snprintf(id, sizeof(id), "al_m%d", i);
+        GP.SPINNER(id, a.minute, 0, 59, 1, 0, GP_BLUE, "40px", 0);
+      });
+      // дни недели: подпись над галочкой, 7 колонок помещаются в ширину блока (.aldays в стиле страницы)
+      M_BOX(GP_LEFT, GP.LABEL(ALARM_DAYS_LABEL[mydata.lng]););
+      GP.SEND(F("<div class='aldays'>"));
+      for (byte d = 0; d < 7; d++) {
+        snprintf(id, sizeof(id), "al_d%d_%d", i, d);
+        GP.SEND(F("<div class='alday'>"));
+        GP.LABEL(ALARM_DAY_NAMES[mydata.lng][d]);
+        GP.CHECK(id, a.days & (1 << d), GP_BLUE);
+        GP.SEND(F("</div>"));
+      }
+      GP.SEND(F("</div>\n"));
+      M_BOX(GP_LEFT, GP.LABEL(ALARM_MELODY[mydata.lng]); {
+        snprintf(id, sizeof(id), "al_mel%d", i);
+        GP.SELECT(id, ALARM_MELODY_OPTIONS[mydata.lng], a.melody, 0, 0, 0);
+      });
+      M_BOX(GP_LEFT, GP.LABEL(ALARM_DURATION[mydata.lng]); M_BOX(GP_RIGHT, {
+        snprintf(id, sizeof(id), "al_dur%d", i);
+        GP.SPINNER(id, a.duration, 5, 120, 5, 0, GP_BLUE, "50px", 0);
+      }););
+      M_BOX(GP_LEFT, GP.LABEL(ALARM_VOLUME[mydata.lng]); M_BOX(GP_RIGHT, {
+        snprintf(id, sizeof(id), "al_vol%d", i);
+        GP.SPINNER(id, a.volume, 0, 100, 5, 0, GP_BLUE, "50px", 0);
+      }););
+      // проверка мелодии с настройками этого будильника; надпись обновляется раз в секунду (GP.UPDATE "altst")
+      M_BOX(GP_LEFT, GP.LABEL(ALARM_TEST[mydata.lng]); M_BOX(GP_RIGHT, {
+        bool playing = (alarm_state == ALARM_PLAYING && alarm_active == i) || alarm_test_cmd == i + 1;
+        snprintf(id, sizeof(id), "al_t%d", i);
+        GP.BUTTON_MINI(id, playing ? ALARM_TEST_STOP[mydata.lng] : ALARM_TEST_START[mydata.lng], "", playing ? GP_RED : GP_GREEN, "80px");
+      }););
+    }
+    if (mydata.alarm_count < ALARM_MAX) {
+      GP.HR();
+      M_BOX(GP_CENTER, GP.BUTTON_MINI("al_add", ALARM_ADD[mydata.lng], "", GP_BLUE, "130px", 0, 1););
+    }
+    GP.SEND(F("<input type='hidden' name='_eval' id='altst'>\n"));
     GP.BLOCK_END();
 
     GP.BLOCK_THIN_BEGIN();
@@ -438,6 +491,14 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
     GP.BREAK();
     M_BOX(GP_LEFT, GP.LABEL(BUZZER_VOLUME[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("buzzer_volume", mydata.buzzer_volume, 5, 100, 5, 0, GP_BLUE, "50px", 0);););
     GP.BREAK();
+    // проверка сигнала: повторяется, пока не нажата «Стоп» (не дольше 30 с)
+    M_BOX(GP_LEFT, GP.LABEL(ALARM_TEST[mydata.lng]);
+      M_BOX(GP_RIGHT, {
+        bool playing = buzzer_testing || buzzer_test_cmd == 1;
+        GP.BUTTON_MINI("buzzer_test", playing ? ALARM_TEST_STOP[mydata.lng] : ALARM_TEST_START[mydata.lng], "", playing ? GP_RED : GP_GREEN, "80px");
+      });
+    );
+    GP.SEND(F("<input type='hidden' name='_eval' id='bztst'>\n"));
     GP.BLOCK_END();
 
     GP.BLOCK_THIN_BEGIN();
@@ -734,12 +795,38 @@ void action(GyverPortal& ui) {
   clickClamp("offtime_start_m", mydata.offtime_start_m, 0, 59);
   clickClamp("offtime_end_h", mydata.offtime_end_h, 0, 23);
   clickClamp("offtime_end_m", mydata.offtime_end_m, 0, 59);
-  if (ui.clickInt("alarm_enable", mydata.alarm_enable));
-  clickClamp("alarm_hour", mydata.alarm_hour, 0, 23);
-  clickClamp("alarm_min", mydata.alarm_minute, 0, 59);
-  clickClamp("alarm_melody", mydata.alarm_melody_idx, 0, MELODY_COUNT - 1);
-  clickClamp("alarm_duration", mydata.alarm_duration, 5, 120);
-  clickClamp("alarm_volume", mydata.alarm_volume, 0, 100);
+  //******** Будильники ********
+  for (byte i = 0; i < mydata.alarm_count && i < ALARM_MAX; i++) {
+    AlarmCfg& a = mydata.alarms[i];
+    char id[12];
+    snprintf(id, sizeof(id), "al_en%d", i);   clickClamp(id, a.enable, 0, 1);
+    snprintf(id, sizeof(id), "al_h%d", i);    clickClamp(id, a.hour, 0, 23);
+    snprintf(id, sizeof(id), "al_m%d", i);    clickClamp(id, a.minute, 0, 59);
+    snprintf(id, sizeof(id), "al_mel%d", i);  clickClamp(id, a.melody, 0, MELODY_COUNT - 1);
+    snprintf(id, sizeof(id), "al_dur%d", i);  clickClamp(id, a.duration, 5, 120);
+    snprintf(id, sizeof(id), "al_vol%d", i);  clickClamp(id, a.volume, 0, 100);
+    for (byte d = 0; d < 7; d++) {
+      snprintf(id, sizeof(id), "al_d%d_%d", i, d);
+      if (ui.click(id)) {
+        if (ui.getInt(id)) a.days |= (1 << d);
+        else a.days &= ~(1 << d);
+      }
+    }
+    snprintf(id, sizeof(id), "al_t%d", i);   // одна кнопка: старт / стоп
+    if (ui.click(id)) alarm_test_cmd = (alarm_state == ALARM_PLAYING && alarm_active == i) ? 0xFF : i + 1;
+    snprintf(id, sizeof(id), "al_rm%d", i);
+    if (ui.click(id)) {
+      if (alarm_state == ALARM_PLAYING && alarm_active == i) alarm_test_cmd = 0xFF;
+      for (byte j = i; j + 1 < mydata.alarm_count; j++) mydata.alarms[j] = mydata.alarms[j + 1];
+      mydata.alarm_count--;
+      break;
+    }
+  }
+  if (ui.click("al_add") && mydata.alarm_count < ALARM_MAX) {
+    alarmDefaults(mydata.alarms[mydata.alarm_count]);
+    mydata.alarm_count++;
+  }
+  if (ui.click("buzzer_test")) buzzer_test_cmd = buzzer_testing ? 2 : 1;
   if (ui.clickInt("reboot_enable", mydata.reboot_enable));
   clickClamp("reboot_hour", mydata.reboot_hour, 0, 23);
   clickClamp("reboot_min", mydata.reboot_minute, 0, 59);
@@ -773,5 +860,15 @@ void action(GyverPortal& ui) {
     if (ui.update("bpct")) ui.answer(bright_target_pct);
     if (ui.update("llvl")) ui.answer(led_level + 1);
     if (ui.update("lpct")) ui.answer(led_target_pct);
+    if (ui.update("altst")) {
+      String js;
+      for (byte i = 0; i < mydata.alarm_count && i < ALARM_MAX; i++) {
+        char id[12];
+        snprintf(id, sizeof(id), "al_t%d", i);
+        js += testButtonJs(id, (alarm_state == ALARM_PLAYING && alarm_active == i) || alarm_test_cmd == i + 1);
+      }
+      ui.answer(js.length() ? js : String(";"));
+    }
+    if (ui.update("bztst")) ui.answer(testButtonJs("buzzer_test", buzzer_testing || buzzer_test_cmd == 1));
   }
 }

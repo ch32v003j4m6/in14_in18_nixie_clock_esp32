@@ -89,6 +89,8 @@ void applyLegacyIV13()
 
 void migrateV1();
 void migrateV2();
+void migrateV3();
+void migrateV4();
 
 // Миграция старых настроек этой прошивки (новые поля в конце структуры пришли нулями)
 bool migrateSettings()
@@ -96,9 +98,59 @@ bool migrateSettings()
   if (mydata.cfg_ver >= CFG_VER) return false;
   if (mydata.cfg_ver < 1) migrateV1();
   if (mydata.cfg_ver < 2) migrateV2();
+  if (mydata.cfg_ver < 3) migrateV3();
+  if (mydata.cfg_ver < 4) migrateV4();
   mydata.cfg_ver = CFG_VER;
-  log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels);
+  log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d, alarms=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels, mydata.alarm_count);
   return true;
+}
+
+// Будильник с настройками по умолчанию: 08:00, все дни, выключен
+void alarmDefaults(AlarmCfg& a)
+{
+  a.enable = 0;
+  a.hour = 8;
+  a.minute = 0;
+  a.melody = 0;
+  a.duration = 30;
+  a.volume = 100;
+  a.days = 0x7F;
+}
+
+// v4: громкость в децибелах (buzzerDuty в task.h). Прежняя шкала: скважность = % / 2, уровень
+// 20·lg(sin(π·%/200)) дБ. Пересчёт сохраняет ту же громкость: % = 100 + дБ · 99 / 30
+byte volumeOldToNew(byte v)
+{
+  if (v == 0) return 0;
+  if (v > 100) v = 100;
+  float db = 20.0f * log10f(sinf((float)M_PI * v / 200.0f));
+  int n = (int)lroundf(100.0f + db * 99.0f / 30.0f);
+  return (byte)constrain(n, 1, 100);
+}
+
+void migrateV4()
+{
+  mydata.buzzer_volume = volumeOldToNew(mydata.buzzer_volume);
+  for (byte i = 0; i < mydata.alarm_count && i < ALARM_MAX; i++)
+    mydata.alarms[i].volume = volumeOldToNew(mydata.alarms[i].volume);
+}
+
+// v3: несколько будильников — прежний единственный становится первым
+void migrateV3()
+{
+  memset(mydata.alarms, 0, sizeof(mydata.alarms));
+  AlarmCfg& a = mydata.alarms[0];
+  alarmDefaults(a);
+  bool unset = !mydata.alarm_enable && mydata.alarm_hour == 0 && mydata.alarm_minute == 0;
+  if (!unset) {
+    a.enable = mydata.alarm_enable ? 1 : 0;
+    a.hour = mydata.alarm_hour;
+    a.minute = mydata.alarm_minute;
+    a.melody = mydata.alarm_melody_idx;
+    if (mydata.alarm_duration) a.duration = mydata.alarm_duration;
+    a.volume = mydata.alarm_volume;
+  }
+  mydata.alarm_count = 1;
 }
 
 // v2: яркость подсветки WS2812 — прежние диапазоны (порог «от» и яркость 0..255) -> уровни, ручная 0..255 -> %
@@ -182,6 +234,19 @@ bool sanitizeSettings()
   for (byte i = 0; i < BRIGHT_MAX_LEVELS; i++)
     if (mydata.led_pct[i] > 100) { mydata.led_pct[i] = 100; changed = true; }
   if (sortLedLevels()) changed = true;
+  if (mydata.alarm_count > ALARM_MAX) { mydata.alarm_count = 1; changed = true; }
+  for (byte i = 0; i < mydata.alarm_count; i++) {
+    AlarmCfg& a = mydata.alarms[i];
+    AlarmCfg old = a;
+    a.enable = a.enable ? 1 : 0;
+    if (a.hour > 23) a.hour = 8;
+    if (a.minute > 59) a.minute = 0;
+    if (a.melody >= MELODY_COUNT) a.melody = 0;
+    if (a.duration < 5 || a.duration > 120) a.duration = 30;
+    if (a.volume > 100) a.volume = 100;
+    a.days &= 0x7F;
+    if (memcmp(&old, &a, sizeof(a))) changed = true;
+  }
   return changed;
 }
 
@@ -260,12 +325,6 @@ memset(log_entries, 0, sizeof(log_entries));
   if (mydata.buzzer_volume == 0) mydata.buzzer_volume = 100;
   if (mydata.buzzer_volume > 100) mydata.buzzer_volume = 100;
   if (mydata.buzzer_melody_idx >= BUZZER_MELODY_COUNT) mydata.buzzer_melody_idx = 0;
-  if (!mydata.alarm_enable && mydata.alarm_hour == 0 && mydata.alarm_minute == 0) {
-    mydata.alarm_hour = 8;
-    mydata.alarm_volume = 100;
-  }
-  if (mydata.alarm_volume > 100) mydata.alarm_volume = 100;
-  if (mydata.alarm_duration == 0) mydata.alarm_duration = 30;
   if (!mydata.reboot_enable && mydata.reboot_hour == 0 && mydata.reboot_minute == 0) {
     mydata.reboot_hour = 3;
   }

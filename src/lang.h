@@ -95,14 +95,23 @@ const char* BUZZER_INTERVAL_OPTIONS[] = {"Каждые 5мин,Каждые 10м
 const char* BUZZER_DURATION[] = {"Длительность (мс):", "Duration (ms):"};
 const char* BUZZER_VOLUME[] = {"Громкость:", "Volume:"};
 const char* BUZZER_MELODY[] = {"Сигнал:", "Beep:"};
-const char* BUZZER_MELODY_OPTIONS[] = {"Двойной,Тройной,Вверх,Вниз,Сирена,Короткий", "Double,Triple,Up,Down,Siren,Short"};
+const char* BUZZER_MELODY_OPTIONS[] = {"Двойной,Тройной,Вверх,Вниз,Сирена,Короткий,Точное время,Кукушка,Вестминстер,Динь-дон,Трель,Аккорд,Капля,Электронные часы",
+                                       "Double,Triple,Up,Down,Siren,Short,Time pips,Cuckoo,Westminster,Ding-dong,Trill,Chord,Drop,Digital watch"};
 const char* ALARM_LABEL[] = {"Будильник", "Alarm"};
 const char* ALARM_ENABLE[] = {"Вкл/выкл", "On/Off"};
 const char* ALARM_TIME[] = {"Время:", "Time:"};
 const char* ALARM_MELODY[] = {"Мелодия:", "Melody:"};
-const char* ALARM_MELODY_OPTIONS[] = {"Перелив,Утро,Классика,Простой,Тетрис,Марио,Имперский марш,Take On Me,Nokia,Звёздные войны,Jingle Bells", "Chime,Morning,Classical,Simple,Tetris,Mario,Imperial March,Take On Me,Nokia,Star Wars,Jingle Bells"};
+const char* ALARM_MELODY_OPTIONS[] = {"Перелив,Утро,Классика,Простой,Тетрис,Марио,Имперский марш,Take On Me,Nokia,Звёздные войны,Jingle Bells,Горн,Ода к радости,К Элизе,Турецкий марш,Канкан,Утро (Григ),Рассвет",
+                                      "Chime,Morning,Classical,Simple,Tetris,Mario,Imperial March,Take On Me,Nokia,Star Wars,Jingle Bells,Bugle,Ode to Joy,Fur Elise,Turkish March,Can-can,Morning Mood (Grieg),Dawn"};
 const char* ALARM_DURATION[] = {"Длительность (сек):", "Duration (sec):"};
 const char* ALARM_VOLUME[] = {"Громкость:", "Volume:"};
+const char* ALARM_TEST[] = {"Проверка:", "Test:"};
+const char* ALARM_DAYS_LABEL[] = {"Дни:", "Days:"};
+const char* ALARM_DAY_NAMES[2][7] = {{"Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"}, {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"}};
+const char* ALARM_ADD[] = {"+ Будильник", "+ Alarm"};
+const char* ALARM_NONE[] = {"Будильников нет", "No alarms"};
+const char* ALARM_TEST_START[] = {"Старт", "Start"};
+const char* ALARM_TEST_STOP[] = {"Стоп", "Stop"};
 const char* REBOOT_LABEL[] = {"Перезагрузка по расписанию", "Scheduled reboot"};
 const char* REBOOT_ENABLE[] = {"Вкл/выкл", "On/Off"};
 const char* REBOOT_TIME[] = {"Время:", "Time:"};

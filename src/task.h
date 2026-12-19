@@ -16,7 +16,7 @@ static byte ws2812_rand_anim = 1;
 static byte buzzer_note_idx = 0;
 static byte buzzer_last_hour = 255;
 static byte buzzer_last_minute = 255;
-#define BUZZER_MELODY_COUNT 6
+#define BUZZER_MELODY_COUNT 14
 static const MelodyNote buzzer_double[] = {
   {2500, 60}, {0, 20}, {2500, 70}, {0, 0}
 };
@@ -35,13 +35,58 @@ static const MelodyNote buzzer_siren[] = {
 static const MelodyNote buzzer_short[] = {
   {3000, 150}, {0, 0}
 };
+// Длительности — при «Длительности» 150 мс (масштаб 1:1); частоты 1.5–4.2 кГц — там пьезозуммер звучит громче всего
+// Сигналы точного времени: пять коротких «пи» и длинный
+static const MelodyNote buzzer_pips[] = {
+  {2000, 60}, {0, 140}, {2000, 60}, {0, 140}, {2000, 60}, {0, 140},
+  {2000, 60}, {0, 140}, {2000, 60}, {0, 140}, {2000, 300}, {0, 0}
+};
+// Кукушка: «ку-ку» дважды (фа — ре, малая терция)
+static const MelodyNote buzzer_cuckoo[] = {
+  {2794, 110}, {0, 50}, {2349, 180}, {0, 250},
+  {2794, 110}, {0, 50}, {2349, 180}, {0, 0}
+};
+// Вестминстерский перезвон (первая фраза: соль# — фа# — ми — си)
+static const MelodyNote buzzer_westminster[] = {
+  {3322, 200}, {0, 30}, {2960, 200}, {0, 30}, {2637, 200}, {0, 30}, {1976, 400}, {0, 0}
+};
+// Динь-дон, как дверной звонок (ми — до)
+static const MelodyNote buzzer_dingdong[] = {
+  {2637, 220}, {0, 30}, {2093, 380}, {0, 0}
+};
+// Трель: быстрое чередование двух нот, как птичка
+static const MelodyNote buzzer_trill[] = {
+  {3000, 25}, {3550, 25}, {3000, 25}, {3550, 25}, {3000, 25}, {3550, 25},
+  {3000, 25}, {3550, 25}, {3000, 25}, {3550, 25}, {0, 0}
+};
+// Мажорный аккорд вверх: до — ми — соль — до
+static const MelodyNote buzzer_chord[] = {
+  {2093, 70}, {2637, 70}, {3136, 70}, {4186, 160}, {0, 0}
+};
+// Капля: быстрое скольжение вверх
+static const MelodyNote buzzer_drop[] = {
+  {1500, 12}, {1700, 12}, {1900, 12}, {2150, 12}, {2400, 12}, {2700, 12},
+  {3000, 12}, {3350, 12}, {3700, 12}, {4100, 30}, {0, 0}
+};
+// Электронные часы: двойной писк 4 кГц, как ежечасный сигнал наручных часов
+static const MelodyNote buzzer_watch[] = {
+  {4000, 45}, {0, 70}, {4000, 45}, {0, 0}
+};
 static const MelodyNote* const buzzer_melodies[BUZZER_MELODY_COUNT] = {
   buzzer_double,
   buzzer_triple,
   buzzer_up,
   buzzer_down,
   buzzer_siren,
-  buzzer_short
+  buzzer_short,
+  buzzer_pips,
+  buzzer_cuckoo,
+  buzzer_westminster,
+  buzzer_dingdong,
+  buzzer_trill,
+  buzzer_chord,
+  buzzer_drop,
+  buzzer_watch
 };
 
 uint16_t buzzerScaledDuration(uint16_t dur) {
@@ -401,8 +446,92 @@ void networkTask(void* pvParameters) {
   }
 }
 
-// ledcWriteTone() переводит канал в 10 бит, громче всего — скважность 50 % (512)
-#define BUZZER_DUTY_MAX 512UL
+// Громкость пьезозуммера. Громкость звука задаёт амплитуда основной гармоники ШИМ, она равна sin(π·D)
+// (D — скважность, максимум при 50 %), а слух воспринимает громкость логарифмически. Поэтому раньше
+// (громкость → скважность напрямую) почти вся регулировка была внизу шкалы: от 30 % до 100 % звук почти
+// не менялся. Теперь % громкости переводится в децибелы — 100 % = максимум, 1 % = −30 дБ, каждые 10 %
+// примерно +3 дБ, — а амплитуда в скважность: D = asin(A) / π. ШИМ 12 бит, чтобы тихие уровни не были ступеньками.
+#define BUZZER_RES_BITS 12
+#define BUZZER_RANGE_DB 30.0f
+
+uint16_t buzzerDuty(byte vol) {
+  if (vol == 0) return 0;
+  if (vol > 100) vol = 100;
+  float a = powf(10.0f, -(float)(100 - vol) * BUZZER_RANGE_DB / (99.0f * 20.0f));   // 0.0316 … 1
+  float d = asinf(a) / (float)M_PI;                                                // 0.01 … 0.5
+  uint16_t duty = (uint16_t)(d * (1 << BUZZER_RES_BITS) + 0.5f);
+  return duty ? duty : 1;
+}
+
+// Нота freq Гц с громкостью vol % (0 Гц или 0 % — тишина). Как ledcWriteTone(), но со своей скважностью
+void buzzerTone(uint16_t freq, byte vol) {
+  if (freq == 0 || vol == 0) {
+    ledcWrite(BUZZER_CHANNEL, 0);
+    return;
+  }
+  ledcSetup(BUZZER_CHANNEL, freq, BUZZER_RES_BITS);
+  ledcWrite(BUZZER_CHANNEL, buzzerDuty(vol));
+}
+
+// День недели по дате: 0 — Пн … 6 — Вс (алгоритм Сакамото, годы 2000–2099)
+byte weekdayMon0() {
+  static const byte t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+  int y = 2000 + year, m = month + 1, d = dayOfMonth;
+  if (m < 3) y--;
+  int w = (y + y / 4 - y / 100 + y / 400 + t[(m - 1) % 12] + d) % 7;   // 0 — воскресенье
+  return (w + 6) % 7;
+}
+
+// Какой будильник должен сработать сейчас (-1 — никакой)
+int alarmDue() {
+  byte bit = 1 << weekdayMon0();
+  for (byte i = 0; i < mydata.alarm_count && i < ALARM_MAX; i++) {
+    const AlarmCfg& a = mydata.alarms[i];
+    if (a.enable && a.hour == hour && a.minute == minute && (a.days & bit)) return i;
+  }
+  return -1;
+}
+
+// Запуск мелодии будильника i: по его времени или кнопкой «Старт» (test — проверка)
+void alarmStart(byte i, bool test) {
+  const AlarmCfg& a = mydata.alarms[i];
+  alarm_active = i;
+  alarm_play_melody = a.melody < MELODY_COUNT ? a.melody : 0;
+  alarm_play_volume = min<byte>(a.volume, 100);
+  alarm_play_duration = a.duration ? a.duration : 30;
+  alarm_trig_h = test ? 255 : hour;
+  alarm_trig_m = test ? 255 : minute;
+  alarm_note_idx = 0;
+  alarm_state = ALARM_PLAYING;
+  alarm_start_ms = millis();
+  alarm_note_start_ms = millis();
+  buzzer_state = IDLE;
+  ledcWrite(BUZZER_CHANNEL, 0);
+  MelodyNote n = melodies[alarm_play_melody][0];
+  if (n.freq > 0) {
+    buzzerTone(n.freq, alarm_play_volume);
+  }
+  alarmTimer.setInterval(n.dur);
+  alarmTimer.reset();
+}
+
+// Первая нота сигнала зуммера: по интервалу и кнопкой «Старт» (проверка)
+void buzzerStartMelody() {
+  buzzer_note_idx = 0;
+  byte idx = mydata.buzzer_melody_idx;
+  if (idx >= BUZZER_MELODY_COUNT) idx = 0;
+  MelodyNote n = buzzer_melodies[idx][0];
+  buzzerTone(n.freq, mydata.buzzer_volume);
+  buzzer_state = ACTIVE;
+  buzzerTimer.setInterval(buzzerScaledDuration(n.dur));
+  buzzerTimer.reset();
+}
+
+void alarmStop() {
+  ledcWriteTone(BUZZER_CHANNEL, 0);
+  ledcWrite(BUZZER_CHANNEL, 0);
+  alarm_state = ALARM_DONE;
+}
 
 void loop2 (void* pvParameters) {
   while (1) {
@@ -416,20 +545,33 @@ void loop2 (void* pvParameters) {
       AutoBrightness();
     }
 
+  byte test_cmd = alarm_test_cmd;
+  if (test_cmd) {
+    alarm_test_cmd = 0;
+    if (test_cmd == 0xFF) {
+      if (alarm_state == ALARM_PLAYING) {
+        log_add('I', "Alarm melody stopped");
+        alarmStop();
+      }
+    } else if (test_cmd <= mydata.alarm_count && test_cmd <= ALARM_MAX) {
+      log_add('I', "Alarm %d melody test start", test_cmd);
+      alarmStart(test_cmd - 1, true);
+    }
+  }
+
+  int due = (alarm_state == ALARM_IDLE && time_synced && second < 3) ? alarmDue() : -1;
   if (alarm_state == ALARM_PLAYING) {
     if (alarmTimer.isReady()) {
       alarm_note_idx++;
-      byte idx = mydata.alarm_melody_idx;
-      if (idx >= MELODY_COUNT) idx = 0;
+      byte idx = alarm_play_melody;
       MelodyNote n = melodies[idx][alarm_note_idx];
       if (n.freq == 0 && n.dur == 0) {
-        if (mydata.alarm_duration > 0
-            && millis() - alarm_start_ms < (unsigned long)mydata.alarm_duration * 1000UL) {
+        if (alarm_play_duration > 0
+            && millis() - alarm_start_ms < (unsigned long)alarm_play_duration * 1000UL) {
           alarm_note_idx = 0;
           n = melodies[idx][0];
           if (n.freq > 0) {
-            ledcWriteTone(BUZZER_CHANNEL, n.freq);
-            ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.alarm_volume * BUZZER_DUTY_MAX) / 100UL);
+            buzzerTone(n.freq, alarm_play_volume);
           } else {
             ledcWrite(BUZZER_CHANNEL, 0);
           }
@@ -442,8 +584,7 @@ void loop2 (void* pvParameters) {
           alarm_state = ALARM_DONE;
         }
       } else if (n.freq > 0) {
-        ledcWriteTone(BUZZER_CHANNEL, n.freq);
-        ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.alarm_volume * BUZZER_DUTY_MAX) / 100UL);
+        buzzerTone(n.freq, alarm_play_volume);
         alarm_note_start_ms = millis();
         alarmTimer.setInterval(n.dur);
         alarmTimer.reset();
@@ -459,36 +600,40 @@ void loop2 (void* pvParameters) {
       ledcWrite(BUZZER_CHANNEL, 0);
       alarm_state = ALARM_DONE;
     }
-    if (mydata.alarm_duration > 0
-        && millis() - alarm_start_ms >= (unsigned long)mydata.alarm_duration * 1000UL) {
+    if (alarm_play_duration > 0
+        && millis() - alarm_start_ms >= (unsigned long)alarm_play_duration * 1000UL) {
       ledcWriteTone(BUZZER_CHANNEL, 0);
       ledcWrite(BUZZER_CHANNEL, 0);
       alarm_state = ALARM_DONE;
     }
-  } else if (mydata.alarm_enable && time_synced && alarm_state == ALARM_IDLE
-      && hour == mydata.alarm_hour && minute == mydata.alarm_minute && second < 3) {
-    alarm_note_idx = 0;
-    alarm_state = ALARM_PLAYING;
-    alarm_start_ms = millis();
-    alarm_note_start_ms = millis();
-    buzzer_state = IDLE;
-    byte idx = mydata.alarm_melody_idx;
-    if (idx >= MELODY_COUNT) idx = 0;
-    ledcWrite(BUZZER_CHANNEL, 0);
-    MelodyNote n = melodies[idx][0];
-    if (n.freq > 0) {
-      ledcWriteTone(BUZZER_CHANNEL, n.freq);
-      ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.alarm_volume * BUZZER_DUTY_MAX) / 100UL);
-    }
-    alarmTimer.setInterval(n.dur);
-    alarmTimer.reset();
+  } else if (due >= 0) {
+    log_add('I', "Alarm %d", due + 1);
+    alarmStart(due, false);
   } else if (alarm_state == ALARM_DONE
-      && (hour != mydata.alarm_hour || minute != mydata.alarm_minute || second > 10)) {
+      && (hour != alarm_trig_h || minute != alarm_trig_m || second > 10)) {
     alarm_state = ALARM_IDLE;
   }
 
+  byte btest = buzzer_test_cmd;
+  if (btest) {
+    buzzer_test_cmd = 0;
+    if (btest == 1 && alarm_state != ALARM_PLAYING) {
+      log_add('I', "Buzzer signal test start");
+      buzzer_testing = true;
+      buzzer_test_start = millis();
+      buzzerStartMelody();
+    } else if (btest == 2 && buzzer_testing) {
+      log_add('I', "Buzzer signal test stop");
+      buzzer_testing = false;
+      ledcWriteTone(BUZZER_CHANNEL, 0);
+      ledcWrite(BUZZER_CHANNEL, 0);
+      buzzer_state = IDLE;
+    }
+  }
+  if (alarm_state == ALARM_PLAYING) buzzer_testing = false;   // будильник важнее проверки
+
   if (alarm_state != ALARM_PLAYING) {
-    if (!mydata.buzzer_enable && buzzer_state != IDLE) {
+    if (!mydata.buzzer_enable && !buzzer_testing && buzzer_state != IDLE) {
       ledcWriteTone(BUZZER_CHANNEL, 0);
       ledcWrite(BUZZER_CHANNEL, 0);
       buzzer_state = IDLE;
@@ -499,16 +644,7 @@ void loop2 (void* pvParameters) {
         && (hour != buzzer_last_hour || minute != buzzer_last_minute)) {
       buzzer_last_hour = hour;
       buzzer_last_minute = minute;
-      buzzer_note_idx = 0;
-      byte idx = mydata.buzzer_melody_idx;
-      if (idx >= BUZZER_MELODY_COUNT) idx = 0;
-      const MelodyNote* melody = buzzer_melodies[idx];
-      MelodyNote n = melody[buzzer_note_idx];
-      ledcWriteTone(BUZZER_CHANNEL, n.freq);
-      ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.buzzer_volume * BUZZER_DUTY_MAX) / 100UL);
-      buzzer_state = ACTIVE;
-      buzzerTimer.setInterval(buzzerScaledDuration(n.dur));
-      buzzerTimer.reset();
+      buzzerStartMelody();
     }
     if (buzzer_state == ACTIVE && buzzerTimer.isReady()) {
       buzzer_note_idx++;
@@ -519,11 +655,18 @@ void loop2 (void* pvParameters) {
       if (n.freq == 0 && n.dur == 0) {
         ledcWriteTone(BUZZER_CHANNEL, 0);
         ledcWrite(BUZZER_CHANNEL, 0);
-        buzzer_state = COOLDOWN;
+        if (buzzer_testing && millis() - buzzer_test_start < 30000UL) {
+          // проверка: повтор сигнала через 1 с, пока не нажата «Стоп» (не дольше 30 с)
+          buzzer_note_idx = 255;   // ++ даст 0 — сигнал сначала
+          buzzerTimer.setInterval(1000);
+          buzzerTimer.reset();
+        } else {
+          buzzer_state = buzzer_testing ? IDLE : COOLDOWN;
+          buzzer_testing = false;
+        }
       } else {
         if (n.freq > 0) {
-          ledcWriteTone(BUZZER_CHANNEL, n.freq);
-          ledcWrite(BUZZER_CHANNEL, ((uint16_t)mydata.buzzer_volume * BUZZER_DUTY_MAX) / 100UL);
+          buzzerTone(n.freq, mydata.buzzer_volume);
         } else {
           ledcWriteTone(BUZZER_CHANNEL, 0);
           ledcWrite(BUZZER_CHANNEL, 0);

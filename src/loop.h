@@ -95,8 +95,8 @@ void prepareDisplayTarget(byte targetDisplay)
     unsigned long now_ms = millis();
     if (alarm_state == ALARM_PLAYING) {
       if (now_ms - note_ms > 5000UL
-          || (mydata.alarm_duration > 0
-              && now_ms - alarm_start_ms >= (unsigned long)mydata.alarm_duration * 1000UL)) {
+          || (alarm_play_duration > 0
+              && now_ms - alarm_start_ms >= (unsigned long)alarm_play_duration * 1000UL)) {
         ledcWriteTone(BUZZER_CHANNEL, 0);
         ledcWrite(BUZZER_CHANNEL, 0);
         alarm_state = ALARM_DONE;

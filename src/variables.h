@@ -26,7 +26,17 @@
 
 #define BRIGHT_MAX_LEVELS 8   // максимум уровней яркости индикаторов
 #define NAROD_MAX 8           // максимум датчиков narodmon с одного прибора
-#define CFG_VER 2             // версия миграции настроек (поле cfg_ver)
+#define CFG_VER 4             // версия миграции настроек (поле cfg_ver)
+
+#define ALARM_MAX 6
+struct AlarmCfg {
+  byte enable;     // 0/1
+  byte hour, minute;
+  byte melody;     // номер мелодии (melodies[])
+  byte duration;   // повторять мелодию, с (5..120)
+  byte volume;     // громкость, % (0..100)
+  byte days;       // дни недели: бит 0 — Пн … бит 6 — Вс
+};
 
 struct Data {
   char ssid[40];
@@ -104,6 +114,9 @@ struct Data {
   byte led_hyst;                            // гистерезис, %
   uint16_t led_lux[BRIGHT_MAX_LEVELS];      // нижняя граница уровня, лк (у первого всегда 0)
   byte led_pct[BRIGHT_MAX_LEVELS];          // яркость уровня, %
+  // несколько будильников (cfg_ver 3); прежние alarm_* выше нужны только для миграции
+  byte alarm_count;                         // сколько будильников создано (0..ALARM_MAX)
+  AlarmCfg alarms[ALARM_MAX];
 };
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));
@@ -638,7 +651,134 @@ static const MelodyNote melody_jingle[] = {
   {0, 0}
 };
 
-#define MELODY_COUNT 11
+// Горн: побудка на трубе (своя, ноты горна соль — до — ми — соль)
+static const MelodyNote melody_bugle[] = {
+  {NOTE_G5, 85}, {0, 25}, {NOTE_C6, 195}, {0, 25}, {NOTE_E6, 85}, {0, 25},
+  {NOTE_C6, 85}, {0, 25}, {NOTE_G5, 195}, {0, 25}, {NOTE_C6, 85}, {0, 25},
+  {NOTE_E6, 85}, {0, 25}, {NOTE_C6, 195}, {0, 25}, {NOTE_G5, 85}, {0, 25},
+  {NOTE_C6, 85}, {0, 25}, {NOTE_E6, 195}, {0, 25}, {NOTE_C6, 85}, {0, 25},
+  {NOTE_E6, 85}, {0, 25}, {NOTE_G6, 305}, {0, 25}, {0, 220}, {NOTE_E6, 85},
+  {0, 25}, {NOTE_C6, 85}, {0, 25}, {NOTE_G5, 195}, {0, 25}, {NOTE_C6, 85},
+  {0, 25}, {NOTE_E6, 85}, {0, 25}, {NOTE_C6, 195}, {0, 25}, {NOTE_G5, 85},
+  {0, 25}, {NOTE_C6, 85}, {0, 25}, {NOTE_E6, 85}, {0, 25}, {NOTE_C6, 85},
+  {0, 25}, {NOTE_G5, 85}, {0, 25}, {NOTE_E6, 85}, {0, 25}, {NOTE_C6, 415},
+  {0, 25},
+  {0, 0}
+};
+
+// Ода к радости (Бетховен, 9-я симфония)
+static const MelodyNote melody_joy[] = {
+  {NOTE_E5, 275}, {0, 25}, {NOTE_E5, 275}, {0, 25}, {NOTE_F5, 275}, {0, 25},
+  {NOTE_G5, 275}, {0, 25}, {NOTE_G5, 275}, {0, 25}, {NOTE_F5, 275}, {0, 25},
+  {NOTE_E5, 275}, {0, 25}, {NOTE_D5, 275}, {0, 25}, {NOTE_C5, 275}, {0, 25},
+  {NOTE_C5, 275}, {0, 25}, {NOTE_D5, 275}, {0, 25}, {NOTE_E5, 275}, {0, 25},
+  {NOTE_E5, 425}, {0, 25}, {NOTE_D5, 125}, {0, 25}, {NOTE_D5, 575}, {0, 25},
+  {NOTE_E5, 275}, {0, 25}, {NOTE_E5, 275}, {0, 25}, {NOTE_F5, 275}, {0, 25},
+  {NOTE_G5, 275}, {0, 25}, {NOTE_G5, 275}, {0, 25}, {NOTE_F5, 275}, {0, 25},
+  {NOTE_E5, 275}, {0, 25}, {NOTE_D5, 275}, {0, 25}, {NOTE_C5, 275}, {0, 25},
+  {NOTE_C5, 275}, {0, 25}, {NOTE_D5, 275}, {0, 25}, {NOTE_E5, 275}, {0, 25},
+  {NOTE_D5, 425}, {0, 25}, {NOTE_C5, 125}, {0, 25}, {NOTE_C5, 575}, {0, 25},
+  {NOTE_D5, 275}, {0, 25}, {NOTE_D5, 275}, {0, 25}, {NOTE_E5, 275}, {0, 25},
+  {NOTE_C5, 275}, {0, 25}, {NOTE_D5, 275}, {0, 25}, {NOTE_E5, 125}, {0, 25},
+  {NOTE_F5, 125}, {0, 25}, {NOTE_E5, 275}, {0, 25}, {NOTE_C5, 275}, {0, 25},
+  {NOTE_D5, 275}, {0, 25}, {NOTE_E5, 125}, {0, 25}, {NOTE_F5, 125}, {0, 25},
+  {NOTE_E5, 275}, {0, 25}, {NOTE_D5, 275}, {0, 25}, {NOTE_C5, 275}, {0, 25},
+  {NOTE_D5, 275}, {0, 25}, {NOTE_G4, 575}, {0, 25}, {NOTE_E5, 275}, {0, 25},
+  {NOTE_E5, 275}, {0, 25}, {NOTE_F5, 275}, {0, 25}, {NOTE_G5, 275}, {0, 25},
+  {NOTE_G5, 275}, {0, 25}, {NOTE_F5, 275}, {0, 25}, {NOTE_E5, 275}, {0, 25},
+  {NOTE_D5, 275}, {0, 25}, {NOTE_C5, 275}, {0, 25}, {NOTE_C5, 275}, {0, 25},
+  {NOTE_D5, 275}, {0, 25}, {NOTE_E5, 275}, {0, 25}, {NOTE_D5, 425}, {0, 25},
+  {NOTE_C5, 125}, {0, 25}, {NOTE_C5, 575}, {0, 25},
+  {0, 0}
+};
+
+// К Элизе (Бетховен)
+static const MelodyNote melody_elise[] = {
+  {NOTE_E6, 125}, {0, 25}, {NOTE_DS6, 125}, {0, 25}, {NOTE_E6, 125}, {0, 25},
+  {NOTE_DS6, 125}, {0, 25}, {NOTE_E6, 125}, {0, 25}, {NOTE_B5, 125}, {0, 25},
+  {NOTE_D6, 125}, {0, 25}, {NOTE_C6, 125}, {0, 25}, {NOTE_A5, 275}, {0, 25},
+  {0, 150}, {NOTE_C5, 125}, {0, 25}, {NOTE_E5, 125}, {0, 25}, {NOTE_A5, 125},
+  {0, 25}, {NOTE_B5, 275}, {0, 25}, {0, 150}, {NOTE_E5, 125}, {0, 25},
+  {NOTE_GS5, 125}, {0, 25}, {NOTE_B5, 125}, {0, 25}, {NOTE_C6, 275}, {0, 25},
+  {0, 150}, {NOTE_E5, 125}, {0, 25}, {NOTE_E6, 125}, {0, 25}, {NOTE_DS6, 125},
+  {0, 25}, {NOTE_E6, 125}, {0, 25}, {NOTE_DS6, 125}, {0, 25}, {NOTE_E6, 125},
+  {0, 25}, {NOTE_B5, 125}, {0, 25}, {NOTE_D6, 125}, {0, 25}, {NOTE_C6, 125},
+  {0, 25}, {NOTE_A5, 275}, {0, 25}, {0, 150}, {NOTE_C5, 125}, {0, 25},
+  {NOTE_E5, 125}, {0, 25}, {NOTE_A5, 125}, {0, 25}, {NOTE_B5, 275}, {0, 25},
+  {0, 150}, {NOTE_E5, 125}, {0, 25}, {NOTE_C6, 125}, {0, 25}, {NOTE_B5, 125},
+  {0, 25}, {NOTE_A5, 575}, {0, 25},
+  {0, 0}
+};
+
+// Турецкий марш (Моцарт)
+static const MelodyNote melody_turkish[] = {
+  {NOTE_B4, 105}, {0, 25}, {NOTE_A4, 105}, {0, 25}, {NOTE_GS4, 105}, {0, 25},
+  {NOTE_A4, 105}, {0, 25}, {NOTE_C5, 495}, {0, 25}, {NOTE_D5, 105}, {0, 25},
+  {NOTE_C5, 105}, {0, 25}, {NOTE_B4, 105}, {0, 25}, {NOTE_C5, 105}, {0, 25},
+  {NOTE_E5, 495}, {0, 25}, {NOTE_F5, 105}, {0, 25}, {NOTE_E5, 105}, {0, 25},
+  {NOTE_DS5, 105}, {0, 25}, {NOTE_E5, 105}, {0, 25}, {NOTE_B5, 105}, {0, 25},
+  {NOTE_A5, 105}, {0, 25}, {NOTE_GS5, 105}, {0, 25}, {NOTE_A5, 105}, {0, 25},
+  {NOTE_B5, 105}, {0, 25}, {NOTE_A5, 105}, {0, 25}, {NOTE_GS5, 105}, {0, 25},
+  {NOTE_A5, 105}, {0, 25}, {NOTE_C6, 495}, {0, 25}, {NOTE_A5, 235}, {0, 25},
+  {NOTE_C6, 235}, {0, 25}, {NOTE_B5, 235}, {0, 25}, {NOTE_A5, 235}, {0, 25},
+  {NOTE_G5, 235}, {0, 25}, {NOTE_A5, 235}, {0, 25}, {NOTE_B5, 235}, {0, 25},
+  {NOTE_A5, 235}, {0, 25}, {NOTE_G5, 235}, {0, 25}, {NOTE_A5, 235}, {0, 25},
+  {NOTE_B5, 235}, {0, 25}, {NOTE_A5, 235}, {0, 25}, {NOTE_G5, 235}, {0, 25},
+  {NOTE_FS5, 235}, {0, 25}, {NOTE_E5, 495}, {0, 25},
+  {0, 0}
+};
+
+// Канкан (Оффенбах)
+static const MelodyNote melody_cancan[] = {
+  {NOTE_C5, 295}, {0, 25}, {NOTE_D5, 135}, {0, 25}, {NOTE_F5, 135}, {0, 25},
+  {NOTE_E5, 135}, {0, 25}, {NOTE_D5, 135}, {0, 25}, {NOTE_G5, 295}, {0, 25},
+  {NOTE_G5, 295}, {0, 25}, {NOTE_G5, 135}, {0, 25}, {NOTE_A5, 135}, {0, 25},
+  {NOTE_E5, 135}, {0, 25}, {NOTE_F5, 135}, {0, 25}, {NOTE_D5, 295}, {0, 25},
+  {NOTE_D5, 295}, {0, 25}, {NOTE_D5, 135}, {0, 25}, {NOTE_F5, 135}, {0, 25},
+  {NOTE_E5, 135}, {0, 25}, {NOTE_D5, 135}, {0, 25}, {NOTE_C5, 135}, {0, 25},
+  {NOTE_C6, 135}, {0, 25}, {NOTE_B5, 135}, {0, 25}, {NOTE_A5, 135}, {0, 25},
+  {NOTE_G5, 135}, {0, 25}, {NOTE_F5, 135}, {0, 25}, {NOTE_E5, 135}, {0, 25},
+  {NOTE_D5, 135}, {0, 25}, {NOTE_C5, 295}, {0, 25}, {NOTE_D5, 135}, {0, 25},
+  {NOTE_F5, 135}, {0, 25}, {NOTE_E5, 135}, {0, 25}, {NOTE_D5, 135}, {0, 25},
+  {NOTE_G5, 295}, {0, 25}, {NOTE_G5, 295}, {0, 25}, {NOTE_G5, 135}, {0, 25},
+  {NOTE_A5, 135}, {0, 25}, {NOTE_E5, 135}, {0, 25}, {NOTE_F5, 135}, {0, 25},
+  {NOTE_D5, 295}, {0, 25}, {NOTE_D5, 295}, {0, 25}, {NOTE_D5, 135}, {0, 25},
+  {NOTE_F5, 135}, {0, 25}, {NOTE_E5, 135}, {0, 25}, {NOTE_D5, 135}, {0, 25},
+  {NOTE_C5, 135}, {0, 25}, {NOTE_G5, 135}, {0, 25}, {NOTE_D5, 135}, {0, 25},
+  {NOTE_E5, 135}, {0, 25}, {NOTE_C5, 615}, {0, 25},
+  {0, 0}
+};
+
+// Утро (Григ, «Пер Гюнт»)
+static const MelodyNote melody_grieg[] = {
+  {NOTE_G5, 415}, {0, 25}, {NOTE_E5, 195}, {0, 25}, {NOTE_D5, 195}, {0, 25},
+  {NOTE_C5, 195}, {0, 25}, {NOTE_D5, 195}, {0, 25}, {NOTE_E5, 195}, {0, 25},
+  {NOTE_G5, 415}, {0, 25}, {NOTE_E5, 195}, {0, 25}, {NOTE_D5, 195}, {0, 25},
+  {NOTE_C5, 195}, {0, 25}, {NOTE_D5, 195}, {0, 25}, {NOTE_E5, 195}, {0, 25},
+  {NOTE_D5, 195}, {0, 25}, {NOTE_E5, 195}, {0, 25}, {NOTE_G5, 415}, {0, 25},
+  {NOTE_E5, 195}, {0, 25}, {NOTE_G5, 195}, {0, 25}, {NOTE_A5, 415}, {0, 25},
+  {NOTE_E5, 195}, {0, 25}, {NOTE_A5, 195}, {0, 25}, {NOTE_G5, 415}, {0, 25},
+  {NOTE_E5, 195}, {0, 25}, {NOTE_D5, 195}, {0, 25}, {NOTE_C5, 855}, {0, 25},
+  {0, 0}
+};
+
+// Рассвет (своя): аккорды вверх — до, ре, ми, фа, соль — и возвращение к до
+static const MelodyNote melody_dawn[] = {
+  {NOTE_C5, 155}, {0, 25}, {NOTE_E5, 155}, {0, 25}, {NOTE_G5, 155}, {0, 25},
+  {NOTE_C6, 335}, {0, 25}, {0, 180}, {NOTE_D5, 155}, {0, 25}, {NOTE_F5, 155},
+  {0, 25}, {NOTE_A5, 155}, {0, 25}, {NOTE_D6, 335}, {0, 25}, {0, 180},
+  {NOTE_E5, 155}, {0, 25}, {NOTE_G5, 155}, {0, 25}, {NOTE_B5, 155}, {0, 25},
+  {NOTE_E6, 335}, {0, 25}, {0, 180}, {NOTE_F5, 155}, {0, 25}, {NOTE_A5, 155},
+  {0, 25}, {NOTE_C6, 155}, {0, 25}, {NOTE_F6, 335}, {0, 25}, {0, 180},
+  {NOTE_G5, 155}, {0, 25}, {NOTE_B5, 155}, {0, 25}, {NOTE_D6, 155}, {0, 25},
+  {NOTE_G6, 515}, {0, 25}, {NOTE_E6, 155}, {0, 25}, {NOTE_C6, 155}, {0, 25},
+  {NOTE_G5, 155}, {0, 25}, {NOTE_E6, 335}, {0, 25}, {NOTE_D6, 155}, {0, 25},
+  {NOTE_B5, 155}, {0, 25}, {NOTE_G5, 155}, {0, 25}, {NOTE_D6, 335}, {0, 25},
+  {NOTE_C6, 695}, {0, 25},
+  {0, 0}
+};
+
+#define MELODY_COUNT 18
 
 static const MelodyNote* const melodies[MELODY_COUNT] = {
   melody_chime,
@@ -651,11 +791,25 @@ static const MelodyNote* const melodies[MELODY_COUNT] = {
   melody_takeonme,
   melody_nokia,
   melody_starwars,
-  melody_jingle
+  melody_jingle,
+  melody_bugle,
+  melody_joy,
+  melody_elise,
+  melody_turkish,
+  melody_cancan,
+  melody_grieg,
+  melody_dawn
 };
 
 enum AlarmState : byte { ALARM_IDLE, ALARM_PLAYING, ALARM_DONE };
 volatile AlarmState alarm_state = ALARM_IDLE;
+volatile byte alarm_test_cmd = 0;   // проверка из веб-интерфейса: N — играть будильник N (1..ALARM_MAX), 0xFF — стоп (выполняет loop2)
+byte alarm_active = 0;              // какой будильник играет
+byte alarm_play_melody = 0, alarm_play_volume = 100, alarm_play_duration = 30;   // его настройки на время игры
+byte alarm_trig_h = 255, alarm_trig_m = 255;   // минута срабатывания (чтобы не запустить повторно в ту же минуту)
+volatile byte buzzer_test_cmd = 0;  // проверка сигнала зуммера: 1 — старт, 2 — стоп (выполняет loop2)
+volatile bool buzzer_testing = false;
+uint32_t buzzer_test_start = 0;
 uint16_t alarm_note_idx = 0;
 volatile unsigned long alarm_start_ms = 0;
 volatile unsigned long alarm_note_start_ms = 0;
