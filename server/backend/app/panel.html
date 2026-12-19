@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Часы — панель управления</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #14161a; color: #e6e6e6; }
+  header { padding: 14px 20px; background: #1d2026; display: flex; align-items: baseline; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header span { color: #9aa0a6; font-size: 13px; }
+  main { padding: 16px 20px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid #2a2e35; text-align: left; white-space: nowrap; }
+  th { color: #9aa0a6; font-weight: 500; }
+  tbody tr { cursor: pointer; } tbody tr:hover { background: #1b1e23; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+  .on { background: #3ecf6e; } .off { background: #6b7280; }
+  .muted { color: #9aa0a6; }
+  input.name { background: transparent; border: 1px solid transparent; color: inherit; font: inherit; padding: 2px 4px; width: 150px; }
+  input.name:hover, input.name:focus { border-color: #3a3f47; outline: none; }
+  button { background: #2a2e35; color: #e6e6e6; border: 0; padding: 6px 12px; border-radius: 4px; cursor: pointer; font: inherit; font-size: 14px; }
+  button:hover:not(:disabled) { background: #3a3f47; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #2f6fde; } button.primary:hover:not(:disabled) { background: #3b7cf0; }
+  button.danger:hover:not(:disabled) { background: #a33; }
+  .empty { padding: 40px 0; text-align: center; color: #9aa0a6; }
+  #detail h2 { font-size: 17px; margin: 0; font-weight: 600; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0; }
+  .note { color: #e0b050; font-size: 14px; margin: 8px 0; }
+  #msg { font-size: 14px; min-height: 20px; }
+  #msg.err { color: #ff7b72; } #msg.ok { color: #3ecf6e; }
+  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  fieldset { border: 1px solid #2a2e35; border-radius: 6px; padding: 8px 14px 12px; margin: 0; }
+  legend { color: #9aa0a6; padding: 0 6px; font-size: 13px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 0; font-size: 14px; }
+  .row.changed label { color: #79b8ff; }
+  .row input[type=number], .row input[type=text], .row input[type=time], .row select {
+    background: #1d2026; color: #e6e6e6; border: 1px solid #3a3f47; border-radius: 4px; padding: 4px 6px; font: inherit; }
+  .row input[type=number] { width: 80px; } .row input[type=text] { width: 170px; } .row select { max-width: 210px; }
+  .row input[type=checkbox] { width: 18px; height: 18px; }
+  pre#log { background: #0e1013; border: 1px solid #2a2e35; border-radius: 6px; padding: 10px; font-size: 12.5px; max-height: 420px; overflow: auto; white-space: pre-wrap; }
+  .lW { color: #e0b050; } .lE { color: #ff7b72; }
+</style>
+</head>
+<body>
+<header><h1>Часы</h1><span id="summary"></span></header>
+<main>
+  <section id="list">
+    <table>
+      <thead><tr>
+        <th>Статус</th><th>Название</th><th>ID</th><th>Модель</th><th>Прошивка</th><th>Работает</th>
+        <th>Wi-Fi</th><th>Память</th><th>Освещ.</th><th>Время</th><th>IP в сети</th><th>Внешний IP</th>
+        <th>Последний сеанс</th><th></th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty" hidden>Часов пока нет. Включите «Сервис управления» в веб-интерфейсе часов.</div>
+  </section>
+
+  <section id="detail" hidden>
+    <div class="bar"><button id="back">← Все часы</button><h2 id="dTitle"></h2><span id="dState" class="muted"></span></div>
+    <div class="bar" id="actions"></div>
+    <div id="msg"></div>
+    <div id="offNote" class="note" hidden>Часы не в сети: показаны последние полученные настройки, изменить их сейчас нельзя.</div>
+    <div id="noSettings" class="note" hidden>Часы ещё не прислали настройки — нужна прошивка с этапом 2 сервиса управления.</div>
+    <div class="bar"><button id="save" class="primary" disabled>Сохранить изменения</button><button id="revert" disabled>Отменить</button><span id="nChanged" class="muted"></span></div>
+    <div class="groups" id="form"></div>
+    <div id="logBox" hidden><h3 style="font-size:15px;font-weight:600">Журнал часов</h3><pre id="log"></pre></div>
+  </section>
+</main>
+<script>
+const O = {"tz":["Калининград (UTC+2)","Москва / Минск (UTC+3)","Самара (UTC+4)","Екатеринбург (UTC+5)","Омск (UTC+6)","Новосибирск / Красноярск (UTC+7)","Иркутск (UTC+8)","Якутск (UTC+9)","Владивосток (UTC+10)","Магадан (UTC+11)","Камчатка (UTC+12)","UTC-12","UTC-11","UTC-10","UTC-9","UTC-8","UTC-7","UTC-6","UTC-5","UTC-4","UTC-3","UTC-2","UTC-1","UTC+0","UTC+1","UTC+2","UTC+3","UTC+4","UTC+5","UTC+6","UTC+7","UTC+8","UTC+9","UTC+10","UTC+11","UTC+12"],"eff_iv":["Автоцикл","Обычный","Перебор","Кроссфейд","Затухание"],"eff_nx":["Автоцикл","Обычный","Перебор","Кроссфейд","Затухание","Анимация яркости"],"wave":["Волна справа налево","Волна слева направо","Волна туда-обратно","Вспышка сменившихся цифр","Случайные вспышки","Случайный"],"animdots":["Случайная","Слева направо","Справа налево","К центру","От центра","Случ. лампы","Чётн->нечётн","Нечётн->чётн","Перебор цифр","Кроссфейд","-> LTR","<- RTL","Случ. перебор"],"dots_in14":["Бегущая","Мигают разделители","Разделители попеременно","Без точек","Случайная"],"dots_iv":["Бегущая","Две точки","Попеременно","Случайная"],"ws":["Случайная","Радуга","Бегущая радуга","Случайные цвета","Мячик","Мячик со шлейфом","Огонь","Мерцание","Стробоскоп","Искры","Тёплый белый","Театр","Театр радуга","Бегущие огни","Цветная волна","Пульс","Мячики","Пакман","Матрица","Снежок"],"mel":["Двойной","Тройной","Вверх","Вниз","Сирена","Короткий","Точное время","Кукушка","Вестминстер","Динь-дон","Трель","Аккорд","Капля","Электронные часы"]};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dur = s => { if (s == null) return ''; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return (d ? d + ' д ' : '') + (d || h ? h + ' ч ' : '') + m + ' мин'; };
+const ago = (now, t) => { if (!t) return ''; const s = now - t; if (s < 60) return 'только что'; if (s < 3600) return Math.floor(s / 60) + ' мин назад';
+  if (s < 86400) return Math.floor(s / 3600) + ' ч назад'; return new Date(t * 1000).toLocaleString('ru-RU'); };
+const isIV = m => /^IV/.test(m || '');
+const isNixie = m => /^IN/.test(m || '');
+
+// Настройки, которые часы принимают по сети (cloud.h, cloudSettings). Поле видно, только если часы его прислали
+const SCHEMA = [
+  ['Время', [
+    ['NTPserver', 'Сервер NTP', 'text', {max: 39}],
+    ['tz_idx', 'Часовой пояс', 'sel', {opts: () => O.tz}],
+    ['ntp_sync_enable', 'Синхронизировать периодически', 'bool'],
+    ['ntp_sync_interval', 'Период синхронизации, мин', 'num', {min: 10, max: 1440, step: 10}],
+  ]],
+  ['Индикация', [
+    ['anim_change', 'Эффект смены цифр', 'sel', {opts: m => isIV(m) ? O.eff_iv : O.eff_nx}],
+    ['anim_change_sec', 'Автоцикл эффектов, с', 'num', {min: 1, max: 255}],
+    ['animdots', 'Анимация смены режимов', 'sel', {opts: () => O.animdots}],
+    ['iv13_dots_anim', 'Анимация точек', 'sel', {opts: m => m === 'IN-14' ? O.dots_in14 : O.dots_iv}],
+    ['seconds_switch', 'Показывать секунды', 'bool'],
+    ['autoshow_switch', 'Автопоказ датчиков', 'bool'],
+    ['autoshow_min', 'Автопоказ каждые, с', 'num', {min: 5, max: 255}],
+    ['lng', 'Язык веб-интерфейса часов', 'sel', {opts: () => ['Русский', 'English']}],
+  ]],
+  ['Анимация яркости', [
+    ['anim_mode', 'Режим', 'sel', {opts: () => O.wave}],
+    ['wave_min', 'Яркость фона, %', 'num', {min: 0, max: 90, step: 5}],
+    ['anim_peak', 'Яркость пика, %', 'num', {min: 10, max: 100, step: 5}],
+    ['wave_attack', 'Разгорание, мс', 'num', {min: 5, max: 300, step: 5}],
+    ['wave_decay', 'Затухание, мс', 'num', {min: 50, max: 3000, step: 50}],
+    ['anim_power', 'Кривая затухания (степень)', 'x10', {min: 1, max: 4, step: 0.1}],
+    ['wave_step', 'Шаг волны между лампами, мс', 'num', {min: 10, max: 300, step: 10}],
+    ['anim_sensor', 'Яркость по датчику освещённости', 'bool'],
+    ['anim_sync', 'Цифры меняются вместе с волной', 'bool'],
+  ]],
+  ['Яркость индикаторов', [
+    ['bright_auto', 'По датчику', 'bool'],
+    ['bright_manual', 'Ручная, %', 'num', {min: 0, max: 100, step: 5}],
+    ['bright_hyst', 'Гистерезис, %', 'num', {min: 0, max: 50}],
+  ]],
+  ['Подсветка WS2812', [
+    ['ws2812_enable', 'Включена', 'bool'],
+    ['ws2812_anim', 'Анимация', 'sel', {opts: () => O.ws}],
+    ['ws2812_random_sec', 'Смена случайной, с', 'num', {min: 1, max: 255}],
+    ['anim_by_mode', 'Анимация по режиму дисплея', 'bool'],
+    ['anim_time_mode', 'Анимация — время', 'sel', {opts: () => O.ws}],
+    ['anim_data_mode', 'Анимация — датчики', 'sel', {opts: () => O.ws}],
+    ['veml_enable', 'Яркость по датчику', 'bool'],
+    ['led_manual', 'Ручная яркость, %', 'num', {min: 0, max: 100, step: 5}],
+    ['led_hyst', 'Гистерезис, %', 'num', {min: 0, max: 50}],
+  ]],
+  ['Отключение по времени', [
+    ['offtime_enable', 'Включено', 'bool'],
+    [['offtime_start_h', 'offtime_start_m'], 'Начало', 'time'],
+    [['offtime_end_h', 'offtime_end_m'], 'Конец', 'time'],
+  ]],
+  ['Тренировка катодов', [
+    ['clean_enable', 'Каждый день', 'bool'],
+    [['clean_hour', 'clean_minute'], 'Время', 'time'],
+    ['clean_minutes', 'Длительность, мин', 'num', {min: 1, max: 60}],
+  ]],
+  ['Зуммер', [
+    ['buzzer_enable', 'Сигнал каждый час / интервал', 'bool'],
+    ['buzzer_melody_idx', 'Сигнал', 'sel', {opts: () => O.mel}],
+    ['buzzer_interval', 'Интервал', 'sel', {opts: () => ['Каждые 5 мин', 'Каждые 10 мин', 'Каждые 30 мин', 'Каждый час'], values: [5, 10, 30, 60]}],
+    ['buzzer_duration', 'Длительность, мс', 'num', {min: 50, max: 2000, step: 50}],
+    ['buzzer_volume', 'Громкость, %', 'num', {min: 0, max: 100, step: 5}],
+  ]],
+  ['Перезагрузка по расписанию', [
+    ['reboot_enable', 'Каждый день', 'bool'],
+    [['reboot_hour', 'reboot_minute'], 'Время', 'time'],
+  ]],
+  ['Погода', [
+    ['owCity', 'Город (латиницей)', 'text', {max: 39}],
+  ]],
+];
+
+let clocks = [], nowTs = 0, editing = false, cur = null, orig = null, edits = {}, busy = false;
+const $ = id => document.getElementById(id);
+
+async function load() {
+  const r = await fetch('/api/v1/clocks');
+  if (!r.ok) return;
+  ({ now: nowTs, clocks } = await r.json());
+  const online = clocks.filter(c => c.online).length;
+  $('summary').textContent = 'всего ' + clocks.length + ', в сети ' + online;
+  if (!editing) renderList();
+  if (cur) renderDetailHead();
+}
+
+function renderList() {
+  $('empty').hidden = clocks.length > 0;
+  $('rows').innerHTML = clocks.map(c => {
+    const t = c.telemetry || {};
+    return '<tr data-open="' + esc(c.id) + '">' +
+      '<td><span class="dot ' + (c.online ? 'on' : 'off') + '"></span>' + (c.online ? 'в сети' : 'нет') + '</td>' +
+      '<td><input class="name" data-id="' + esc(c.id) + '" value="' + esc(c.name) + '" placeholder="без названия"></td>' +
+      '<td class="muted">' + esc(c.id) + '</td>' +
+      '<td>' + esc(c.model) + '</td>' +
+      '<td>' + esc(c.fw) + '</td>' +
+      '<td>' + (c.online ? dur(t.up) : '') + '</td>' +
+      '<td>' + (t.rssi != null ? esc(t.rssi) + ' дБм' : '') + '</td>' +
+      '<td>' + (t.heap != null ? Math.round(t.heap / 1024) + ' КБ (мин ' + Math.round(t.heap_min / 1024) + ')' : '') + '</td>' +
+      '<td>' + (t.lux != null && t.lux >= 0 ? esc(t.lux) + ' лк' : '') + '</td>' +
+      '<td>' + (t.synced ? 'синхр.' : (t.synced === 0 ? 'нет' : '')) + '</td>' +
+      '<td>' + esc(t.ip) + '</td>' +
+      '<td class="muted">' + esc(c.public_ip) + '</td>' +
+      '<td class="muted">' + ago(nowTs, c.last_seen) + '</td>' +
+      '<td><button data-del="' + esc(c.id) + '">Удалить</button></td>' +
+      '</tr>';
+  }).join('');
+}
+
+const clock = () => clocks.find(c => c.id === cur);
+
+function msg(text, ok) { const m = $('msg'); m.textContent = text || ''; m.className = text ? (ok ? 'ok' : 'err') : ''; }
+
+const ERRS = { 'clock is offline': 'часы не в сети', 'clock did not answer': 'часы не ответили за 10 с',
+  'broker is not connected': 'сервер не подключён к брокеру', busy: 'часы заняты предыдущей командой' };
+async function cmd(name, values) {
+  if (busy) return null;
+  busy = true; renderDetailHead();
+  try {
+    const r = await fetch('/api/v1/clocks/' + cur + '/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(values ? { cmd: name, values } : { cmd: name }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg('Ошибка: ' + (ERRS[j.detail] || j.detail || r.status)); return null; }
+    if (!j.ok) { msg('Часы отказали: ' + (ERRS[j.err] || j.err)); return null; }
+    return j;
+  } catch (e) { msg('Ошибка сети: ' + e); return null; }
+  finally { busy = false; renderDetailHead(); }
+}
+
+const ACTIONS = [
+  ['web', 'Веб-интерфейс часов', null, () => { window.open('https://' + location.hostname + ':18445/_clock/' + cur, '_blank', 'noopener'); }, 'primary'],
+  ['log', 'Журнал', null, async () => { const j = await cmd('log'); if (j) { showLog(j.log); msg('Журнал получен', true); } }],
+  ['ntp', 'Синхронизировать время', null, async () => { if (await cmd('ntp')) msg('Синхронизация запущена', true); }],
+  ['weather', 'Обновить погоду', null, async () => { if (await cmd('weather')) msg('Запрос погоды отправлен', true); }],
+  ['clean', 'Тренировка катодов: запустить', isNixie, async () => { if (await cmd('clean')) msg('Тренировка катодов запущена', true); }],
+  ['clean_stop', 'Тренировка: остановить', isNixie, async () => { if (await cmd('clean_stop')) msg('Тренировка остановлена', true); }],
+  ['anim_defaults', 'Анимация яркости: по умолчанию', isNixie, async () => {
+    if (confirm('Вернуть параметры анимации яркости к значениям по умолчанию?') && await cmd('anim_defaults')) { msg('Параметры анимации сброшены', true); setTimeout(load, 2500); } }],
+  ['reboot', 'Перезагрузить', null, async () => {
+    if (confirm('Перезагрузить часы?') && await cmd('reboot')) msg('Часы перезагружаются — снова в сети примерно через 30 с', true); }, 'danger'],
+];
+
+function renderDetailHead() {
+  const c = clock();
+  if (!c) { closeDetail(); return; }
+  $('dTitle').textContent = (c.name || 'Без названия') + ' — ' + (c.model || '') + ' (' + c.id + ')';
+  $('dState').innerHTML = '<span class="dot ' + (c.online ? 'on' : 'off') + '"></span>' + (c.online ? 'в сети' : 'не в сети, последний сеанс ' + ago(nowTs, c.last_seen)) +
+    (c.settings_at ? ' · настройки получены ' + ago(nowTs, c.settings_at) : '');
+  $('actions').querySelectorAll('button').forEach(b => b.disabled = !c.online || busy);
+  $('offNote').hidden = !!c.online;
+  $('noSettings').hidden = !!c.settings;
+  const n = Object.keys(edits).length;
+  $('save').disabled = !c.online || busy || !n;
+  $('revert').disabled = busy || !n;
+  $('nChanged').textContent = n ? 'изменено: ' + n : '';
+  if (!n && JSON.stringify(c.settings) !== JSON.stringify(orig)) renderForm();   // настройки поменялись на часах
+}
+
+function openDetail(id) {
+  cur = id; edits = {}; orig = null;
+  $('list').hidden = true; $('detail').hidden = false; $('logBox').hidden = true; msg('');
+  const c = clock();
+  $('actions').innerHTML = '';
+  ACTIONS.forEach(([k, label, only, fn, cls]) => {
+    if (only && !only(c.model)) return;
+    const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; $('actions').appendChild(b);
+  });
+  renderForm(); renderDetailHead();
+  if (location.hash !== '#' + id) history.pushState(null, '', '#' + id);
+}
+
+function closeDetail() {
+  cur = null; $('detail').hidden = true; $('list').hidden = false;
+  if (location.hash) history.pushState(null, '', location.pathname);
+  renderList();
+}
+
+function renderForm() {
+  const c = clock(), s = c.settings || {};
+  orig = c.settings; edits = {};
+  const form = $('form'); form.innerHTML = '';
+  for (const [title, fields] of SCHEMA) {
+    const rows = fields.filter(([k]) => (Array.isArray(k) ? k : [k]).every(x => x in s));
+    if (!rows.length) continue;
+    const fs = document.createElement('fieldset');
+    fs.innerHTML = '<legend>' + esc(title) + '</legend>';
+    for (const [k, label, type, o = {}] of rows) {
+      const row = document.createElement('div'); row.className = 'row';
+      const id = 'f_' + (Array.isArray(k) ? k[0] : k);
+      row.innerHTML = '<label for="' + id + '">' + esc(label) + '</label>';
+      let el;
+      if (type === 'bool') { el = document.createElement('input'); el.type = 'checkbox'; el.checked = !!s[k]; }
+      else if (type === 'num' || type === 'x10') {
+        el = document.createElement('input'); el.type = 'number'; el.min = o.min; el.max = o.max; el.step = o.step || 1;
+        el.value = type === 'x10' ? (s[k] / 10).toFixed(1) : s[k];
+      } else if (type === 'text') { el = document.createElement('input'); el.type = 'text'; el.maxLength = o.max; el.value = s[k]; }
+      else if (type === 'time') {
+        el = document.createElement('input'); el.type = 'time';
+        el.value = String(s[k[0]]).padStart(2, '0') + ':' + String(s[k[1]]).padStart(2, '0');
+      } else if (type === 'sel') {
+        el = document.createElement('select');
+        const opts = o.opts(c.model), vals = o.values || opts.map((_, i) => i);
+        opts.forEach((t, i) => { const op = document.createElement('option'); op.value = vals[i]; op.textContent = t; el.appendChild(op); });
+        if (!vals.includes(s[k])) { const op = document.createElement('option'); op.value = s[k]; op.textContent = '(' + s[k] + ')'; el.appendChild(op); }
+        el.value = s[k];
+      }
+      el.id = id;
+      el.onchange = el.oninput = () => {
+        const set = (key, v) => { if (v === s[key]) delete edits[key]; else edits[key] = v; };
+        if (type === 'bool') set(k, el.checked ? 1 : 0);
+        else if (type === 'num') { const v = Number(el.value); if (el.value !== '' && Number.isInteger(v)) set(k, v); }
+        else if (type === 'x10') { const v = Math.round(Number(el.value) * 10); if (el.value !== '' && !isNaN(v)) set(k, v); }
+        else if (type === 'text') set(k, el.value.trim());
+        else if (type === 'time') { const [h, m] = el.value.split(':').map(Number); if (!isNaN(h) && !isNaN(m)) { set(k[0], h); set(k[1], m); } }
+        else if (type === 'sel') set(k, Number(el.value));
+        row.classList.toggle('changed', (Array.isArray(k) ? k : [k]).some(x => x in edits));
+        renderDetailHead();
+      };
+      row.appendChild(el); fs.appendChild(row);
+    }
+    form.appendChild(fs);
+  }
+  renderDetailHead();
+}
+
+function showLog(l) {
+  if (!l) return;
+  const t0 = Date.now() - l.now;   // время записи = сейчас − (часы_сейчас − часы_запись)
+  $('log').innerHTML = l.lines.slice().reverse().map(([ms, lv, text]) =>
+    '<span class="l' + esc(lv) + '">' + new Date(t0 + ms).toLocaleTimeString('ru-RU') + ' ' + esc(lv) + ' ' + esc(text) + '</span>').join('\n');
+  $('logBox').hidden = false;
+}
+
+$('save').onclick = async () => {
+  const n = Object.keys(edits).length;
+  if (!n) return;
+  const j = await cmd('set', edits);
+  if (j) { msg('Сохранено: ' + j.applied, true); setTimeout(load, 2000); }
+};
+$('revert').onclick = () => { renderForm(); msg(''); };
+$('back').onclick = closeDetail;
+window.onpopstate = () => { const id = location.hash.slice(1); if (id && clocks.some(c => c.id === id)) openDetail(id); else if (cur) closeDetail(); };
+
+document.addEventListener('focusin', e => { if (e.target.classList.contains('name')) editing = true; });
+document.addEventListener('focusout', async e => {
+  if (!e.target.classList.contains('name')) return;
+  editing = false;
+  await fetch('/api/v1/clocks/' + e.target.dataset.id + '/name', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: e.target.value }) });
+  load();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('name')) e.target.blur(); });
+document.addEventListener('click', async e => {
+  const del = e.target.dataset && e.target.dataset.del;
+  if (del) {
+    if (!confirm('Удалить часы ' + del + '? Они смогут зарегистрироваться заново.')) return;
+    await fetch('/api/v1/clocks/' + del, { method: 'DELETE' });
+    load();
+    return;
+  }
+  if (e.target.closest('input,button')) return;
+  const tr = e.target.closest('tr[data-open]');
+  if (tr) openDetail(tr.dataset.open);
+});
+load().then(() => { const id = location.hash.slice(1); if (id && clocks.some(c => c.id === id)) openDetail(id); });
+setInterval(load, 10000);
+</script>
+</body>
+</html>

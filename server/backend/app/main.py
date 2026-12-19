@@ -1,0 +1,461 @@
+"""Сервис управления часами: регистрация часов, их статус и телеметрия (этап 1), команды и удалённые
+настройки (этап 2), веб-панель.
+
+Часы:
+  1. POST /api/v1/register  {id, secret, model, fw, key}  — по HTTPS (сертификат своего УЦ).
+     Первая регистрация id запоминает secret (доверие при первом подключении); дальше этот id
+     принимается только с тем же secret. Бэкенд заводит в брокере учётную запись id / secret
+     с правами только на свои темы clock/<id>/#.
+  2. MQTT по TLS (порт 8883): clock/<id>/status — online / offline (offline публикует брокер, если
+     часы пропали), clock/<id>/telemetry — JSON раз в минуту, clock/<id>/settings — настройки (сохраняемое).
+  3. Команды: clock/<id>/cmd {id, cmd, values}; ответ — clock/<id>/resp {id, ok, err}, журнал — clock/<id>/log.
+  4. Веб-интерфейс часов через сервер (proxy, свой порт): запрос — clock/<id>/webreq, ответ частями — clock/<id>/web.
+Панель: https://<сервер>:18443/ (логин admin, пароль ADMIN_PASSWORD).
+"""
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import sqlite3
+import time
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import aiomqtt
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from pydantic import BaseModel, Field
+
+log = logging.getLogger("clocks")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+DB_PATH = os.environ.get("DB_PATH", "/data/clocks.db")
+MQTT_HOST = os.environ.get("MQTT_HOST", "mosquitto")
+MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
+MQTT_ADMIN_USER = os.environ.get("MQTT_ADMIN_USER", "admin")
+MQTT_ADMIN_PASSWORD = os.environ["MQTT_ADMIN_PASSWORD"]
+ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
+REGISTRATION_KEY = os.environ.get("REGISTRATION_KEY", "")
+
+ID_RE = re.compile(r"^[0-9a-f]{12}$")        # MAC ESP32 без разделителей
+SECRET_RE = re.compile(r"^[0-9a-f]{32}$")    # 128 бит, генерирует сами часы
+DYNSEC = "$CONTROL/dynamic-security/v1"
+
+# ---------- база ----------
+db = sqlite3.connect(DB_PATH, check_same_thread=False)
+db.row_factory = sqlite3.Row
+db.execute("""CREATE TABLE IF NOT EXISTS clocks (
+  id TEXT PRIMARY KEY,
+  secret_hash TEXT NOT NULL,
+  model TEXT, fw TEXT, name TEXT DEFAULT '',
+  created INTEGER, last_seen INTEGER, online INTEGER DEFAULT 0,
+  public_ip TEXT, telemetry TEXT)""")
+for col in ("settings TEXT", "settings_at INTEGER"):   # этап 2
+    try:
+        db.execute("ALTER TABLE clocks ADD COLUMN " + col)
+    except sqlite3.OperationalError:
+        pass
+db.commit()
+
+COMMANDS = {"get", "set", "log", "reboot", "ntp", "weather", "clean", "clean_stop", "anim_defaults"}
+CMD_TIMEOUT = 10
+
+
+def secret_hash(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def get_clock(cid: str):
+    return db.execute("SELECT * FROM clocks WHERE id = ?", (cid,)).fetchone()
+
+
+# ---------- брокер ----------
+class Broker:
+    """Одно соединение бэкенда с брокером: подписка на темы часов и команды динамической безопасности."""
+
+    def __init__(self):
+        self.client: aiomqtt.Client | None = None
+        self.pending: dict[str, asyncio.Future] = {}
+        self.waiting: dict[str, asyncio.Future] = {}   # ответы часов на команды: "resp:<id>", "log:<id>"
+        self.web: dict[str, dict] = {}                  # ответы веб-интерфейса часов в сборке: rid -> {parts, fut}
+        self.web_locks: dict[str, asyncio.Lock] = {}    # часы выполняют по одному запросу
+        self.ready = asyncio.Event()
+
+    async def run(self):
+        while True:
+            try:
+                async with aiomqtt.Client(MQTT_HOST, MQTT_PORT, username=MQTT_ADMIN_USER,
+                                          password=MQTT_ADMIN_PASSWORD, identifier="backend") as c:
+                    self.client = c
+                    await c.subscribe(DYNSEC + "/response")
+                    reader = asyncio.create_task(self.read(c))
+                    self.ready.set()
+                    # admin после «dynsec init» управляет только безопасностью: дать ему темы часов
+                    # (подписка на статус и телеметрию; публикация — команды этапа 2). Повторно — «уже есть», не ошибка.
+                    # В первый раз брокер после смены прав роли отключает admin — переподключение через 5 с
+                    await self.dynsec([
+                        {"command": "addRoleACL", "rolename": "admin", "acltype": "subscribePattern",
+                         "topic": "clock/#", "allow": True},
+                        {"command": "addRoleACL", "rolename": "admin", "acltype": "publishClientSend",
+                         "topic": "clock/#", "allow": True},
+                    ])
+                    await c.subscribe("clock/+/status", qos=1)
+                    await c.subscribe("clock/+/telemetry")
+                    await c.subscribe("clock/+/settings", qos=1)
+                    await c.subscribe("clock/+/resp", qos=1)
+                    await c.subscribe("clock/+/log", qos=1)
+                    await c.subscribe("clock/+/web")
+                    log.info("MQTT connected")
+                    try:
+                        await reader
+                    finally:
+                        reader.cancel()
+            except aiomqtt.MqttError as e:
+                log.warning("MQTT: %s, reconnect in 5 s", e)
+            self.ready.clear()
+            self.client = None
+            for f in self.pending.values():
+                if not f.done():
+                    f.set_exception(RuntimeError("broker disconnected"))
+            self.pending.clear()
+            await asyncio.sleep(5)
+
+    async def read(self, c: aiomqtt.Client):
+        async for m in c.messages:
+            self.on_message(str(m.topic), bytes(m.payload))
+
+    def on_message(self, topic: str, payload: bytes):
+        if topic == DYNSEC + "/response":
+            try:
+                for r in json.loads(payload).get("responses", []):
+                    f = self.pending.pop(r.get("correlationData", ""), None)
+                    if f and not f.done():
+                        f.set_result(r)
+            except ValueError:
+                pass
+            return
+        parts = topic.split("/")
+        if len(parts) != 3 or not ID_RE.match(parts[1]) or not get_clock(parts[1]):
+            return
+        cid, kind, now = parts[1], parts[2], int(time.time())
+        if kind == "web":
+            if len(payload) < 19:
+                return
+            st = self.web.get(payload[:16].decode("ascii", "replace"))
+            if not st or st["cid"] != cid or st["fut"].done():
+                return
+            seq, flag = payload[16] << 8 | payload[17], payload[18]
+            if flag == 2:
+                st["fut"].set_exception(RuntimeError(payload[19:].decode("utf-8", "replace")))
+                return
+            st["parts"][seq] = payload[19:]
+            st.setdefault("first", time.monotonic())
+            if flag == 1:
+                st["last"] = seq
+            if st.get("last") is not None and len(st["parts"]) == st["last"] + 1:
+                st["fut"].set_result(b"".join(st["parts"][i] for i in range(st["last"] + 1)))
+            return
+        if kind == "status":
+            online = 1 if payload == b"online" else 0
+            db.execute("UPDATE clocks SET online = ?, last_seen = ? WHERE id = ?", (online, now, cid))
+            log.info("clock %s %s", cid, "online" if online else "offline")
+        elif kind in ("resp", "log"):
+            try:
+                r = json.loads(payload)
+            except ValueError:
+                return
+            f = self.waiting.pop(f"{kind}:{cid}:{r.get('id', '')}", None)
+            if f and not f.done():
+                f.set_result(r)
+            return
+        elif kind == "settings":
+            if not payload:
+                return
+            try:
+                s = json.loads(payload)
+            except ValueError:
+                return
+            db.execute("UPDATE clocks SET settings = ?, settings_at = ? WHERE id = ?", (json.dumps(s), now, cid))
+        elif kind == "telemetry":
+            try:
+                t = json.loads(payload)
+            except ValueError:
+                return
+            db.execute("UPDATE clocks SET telemetry = ?, last_seen = ?, online = 1, fw = COALESCE(?, fw), "
+                       "model = COALESCE(?, model) WHERE id = ?",
+                       (json.dumps(t), now, t.get("fw"), t.get("model"), cid))
+        db.commit()
+
+    async def dynsec(self, commands: list[dict]) -> list[dict]:
+        """Выполнить команды динамической безопасности; ответы — в том же порядке."""
+        await asyncio.wait_for(self.ready.wait(), 10)
+        futs = []
+        for cmd in commands:
+            corr = uuid.uuid4().hex
+            cmd["correlationData"] = corr
+            f = asyncio.get_running_loop().create_future()
+            self.pending[corr] = f
+            futs.append(f)
+        await self.client.publish(DYNSEC, json.dumps({"commands": commands}))
+        return await asyncio.wait_for(asyncio.gather(*futs), 10)
+
+    async def allow_clock(self, cid: str, secret: str):
+        """Учётная запись часов в брокере: логин = id, пароль = secret, права — только clock/<id>/#."""
+        role, topic = "clock-" + cid, f"clock/{cid}/#"
+        res = await self.dynsec([
+            {"command": "createRole", "rolename": role},
+            {"command": "addRoleACL", "rolename": role, "acltype": "publishClientSend", "topic": topic, "allow": True},
+            {"command": "addRoleACL", "rolename": role, "acltype": "subscribePattern", "topic": topic, "allow": True},
+            {"command": "createClient", "username": cid, "password": secret, "roles": [{"rolename": role}]},
+        ])
+        if res[3].get("error"):   # уже есть — обновить пароль и роль
+            res2 = await self.dynsec([
+                {"command": "setClientPassword", "username": cid, "password": secret},
+                {"command": "addClientRole", "username": cid, "rolename": role},
+            ])
+            if res2[0].get("error"):
+                raise RuntimeError("dynsec: " + res2[0]["error"])
+
+    async def command(self, cid: str, cmd: str, values: dict | None = None) -> dict:
+        """Отправить команду часам и дождаться ответа (для log — и самого журнала)."""
+        if not self.client:
+            raise HTTPException(503, "broker is not connected")
+        rid = uuid.uuid4().hex[:16]
+        loop = asyncio.get_running_loop()
+        resp = self.waiting[f"resp:{cid}:{rid}"] = loop.create_future()
+        logf = None
+        if cmd == "log":
+            logf = self.waiting[f"log:{cid}:{rid}"] = loop.create_future()
+        msg = {"id": rid, "cmd": cmd}
+        if values is not None:
+            msg["values"] = values
+        try:
+            await self.client.publish(f"clock/{cid}/cmd", json.dumps(msg, ensure_ascii=False), qos=1)
+            r = await asyncio.wait_for(resp, CMD_TIMEOUT)
+            if logf and r.get("ok"):
+                r["log"] = await asyncio.wait_for(logf, CMD_TIMEOUT)
+            return r
+        except asyncio.TimeoutError:
+            raise HTTPException(504, "clock did not answer")
+        finally:
+            self.waiting.pop(f"resp:{cid}:{rid}", None)
+            self.waiting.pop(f"log:{cid}:{rid}", None)
+
+    async def web_request(self, cid: str, method: str, path: str, cookie: str, ctype: str, body: str) -> bytes:
+        """HTTP-запрос к веб-интерфейсу часов; результат — сырой HTTP-ответ часов."""
+        if not self.client:
+            raise HTTPException(503, "broker is not connected")
+        lock = self.web_locks.setdefault(cid, asyncio.Lock())
+        async with lock:
+            rid = uuid.uuid4().hex[:16]
+            fut = asyncio.get_running_loop().create_future()
+            self.web[rid] = {"cid": cid, "parts": {}, "fut": fut}
+            try:
+                msg = {"r": rid, "m": method, "p": path, "c": cookie, "t": ctype, "b": body}
+                t0 = time.monotonic()
+                await self.client.publish(f"clock/{cid}/webreq", json.dumps(msg, ensure_ascii=False), qos=1)
+                raw = await asyncio.wait_for(fut, 25)
+                st = self.web[rid]
+                log.debug("web %s %s %s: %d bytes, %d parts, first part %.2f s, total %.2f s", cid, method, path[:40],
+                         len(raw), len(st["parts"]), st.get("first", t0) - t0, time.monotonic() - t0)
+                return raw
+            except asyncio.TimeoutError:
+                raise HTTPException(504, "clock did not answer")
+            except RuntimeError as e:
+                raise HTTPException(502, f"clock: {e}")
+            finally:
+                self.web.pop(rid, None)
+
+    async def remove_clock(self, cid: str):
+        await self.dynsec([{"command": "deleteClient", "username": cid},
+                           {"command": "deleteRole", "rolename": "clock-" + cid}])
+        # снять сохранённый статус, чтобы удалённые часы не числились онлайн
+        await self.client.publish(f"clock/{cid}/status", b"", qos=1, retain=True)
+        await self.client.publish(f"clock/{cid}/settings", b"", qos=1, retain=True)
+
+
+broker = Broker()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(broker.run())
+    yield
+    task.cancel()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+# ---------- регистрация часов ----------
+class RegisterReq(BaseModel):
+    id: str
+    secret: str
+    model: str = Field("", max_length=16)
+    fw: str = Field("", max_length=40)
+    key: str = Field("", max_length=64)
+
+
+@app.post("/api/v1/register")
+async def register(req: RegisterReq, request: Request):
+    if not ID_RE.match(req.id) or not SECRET_RE.match(req.secret):
+        raise HTTPException(400, "bad id or secret")
+    if REGISTRATION_KEY and not hmac.compare_digest(req.key.encode(), REGISTRATION_KEY.encode()):
+        log.warning("register %s from %s: wrong key", req.id, request.client.host)
+        await asyncio.sleep(1)
+        raise HTTPException(403, "wrong key")
+    h = secret_hash(req.secret)
+    row = get_clock(req.id)
+    if row and not hmac.compare_digest(row["secret_hash"], h):
+        log.warning("register %s from %s: secret mismatch", req.id, request.client.host)
+        raise HTTPException(409, "id is bound to another secret")
+    await broker.allow_clock(req.id, req.secret)
+    now, ip = int(time.time()), request.client.host
+    if row:
+        db.execute("UPDATE clocks SET model = ?, fw = ?, public_ip = ?, last_seen = ? WHERE id = ?",
+                   (req.model, req.fw, ip, now, req.id))
+    else:
+        db.execute("INSERT INTO clocks (id, secret_hash, model, fw, created, last_seen, public_ip) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?)", (req.id, h, req.model, req.fw, now, now, ip))
+        log.info("new clock %s (%s %s) from %s", req.id, req.model, req.fw, ip)
+    db.commit()
+    return {"ok": True, "mqtt_port": 8883}
+
+
+# ---------- панель ----------
+security = HTTPBasic()
+
+
+async def admin(cred: HTTPBasicCredentials = Depends(security)):
+    ok_user = hmac.compare_digest(cred.username.encode(), ADMIN_USER.encode())
+    ok_pass = hmac.compare_digest(cred.password.encode(), ADMIN_PASSWORD.encode())
+    if not (ok_user and ok_pass):
+        await asyncio.sleep(1)   # замедлить перебор
+        raise HTTPException(401, "unauthorized", headers={"WWW-Authenticate": "Basic"})
+
+
+@app.get("/", response_class=HTMLResponse, dependencies=[Depends(admin)])
+async def panel():
+    return (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/v1/clocks", dependencies=[Depends(admin)])
+async def clocks():
+    out = []
+    for r in db.execute("SELECT * FROM clocks ORDER BY created"):
+        d = dict(r)
+        d.pop("secret_hash")
+        d["telemetry"] = json.loads(d["telemetry"]) if d["telemetry"] else {}
+        d["settings"] = json.loads(d["settings"]) if d["settings"] else None
+        out.append(d)
+    return {"now": int(time.time()), "clocks": out}
+
+
+class NameReq(BaseModel):
+    name: str = Field("", max_length=40)
+
+
+@app.post("/api/v1/clocks/{cid}/name", dependencies=[Depends(admin)])
+async def set_name(cid: str, req: NameReq):
+    if not get_clock(cid):
+        raise HTTPException(404)
+    db.execute("UPDATE clocks SET name = ? WHERE id = ?", (req.name.strip(), cid))
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/v1/clocks/{cid}", dependencies=[Depends(admin)])
+async def delete_clock(cid: str):
+    """Удалить часы: учётная запись в брокере снимается, id можно зарегистрировать заново."""
+    if not get_clock(cid):
+        raise HTTPException(404)
+    await broker.remove_clock(cid)
+    db.execute("DELETE FROM clocks WHERE id = ?", (cid,))
+    db.commit()
+    log.info("clock %s deleted", cid)
+    return {"ok": True}
+
+
+class CmdReq(BaseModel):
+    cmd: str
+    values: dict | None = None
+
+
+@app.post("/api/v1/clocks/{cid}/cmd", dependencies=[Depends(admin)])
+async def clock_cmd(cid: str, req: CmdReq):
+    """Команда часам: get, set {values}, log, reboot, ntp, weather, clean, clean_stop, anim_defaults.
+    Ответ часов: {ok, err?, applied?}; для log — ещё log: {now, lines: [[мс, уровень, текст], ...]}."""
+    row = get_clock(cid)
+    if not row:
+        raise HTTPException(404)
+    if req.cmd not in COMMANDS:
+        raise HTTPException(400, "unknown command")
+    if req.cmd == "set" and not req.values:
+        raise HTTPException(400, "values required")
+    if not row["online"]:
+        raise HTTPException(409, "clock is offline")
+    r = await broker.command(cid, req.cmd, req.values if req.cmd == "set" else None)
+    log.info("clock %s: %s -> %s", cid, req.cmd, "ok" if r.get("ok") else r.get("err"))
+    return r
+
+
+# ---------- веб-интерфейс часов через сервер (свой порт, PROXY_PORT) ----------
+# Ссылки и запросы страниц часов — от корня (/GP_click, /info…), поэтому у прокси своё происхождение (порт):
+# /_clock/<id> запоминает выбранные часы в cookie, дальше все пути уходят им. Вход — тот же логин панели,
+# сами часы, как и дома, спрашивают свой пароль.
+proxy = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+PROXY_COOKIE = "nc_clock"
+PASS_HEADERS = {"content-type", "set-cookie", "location", "cache-control", "content-encoding", "content-disposition"}
+
+
+@proxy.get("/_clock/{cid}", dependencies=[Depends(admin)])
+async def proxy_select(cid: str):
+    if not ID_RE.match(cid) or not get_clock(cid):
+        raise HTTPException(404, "no such clock")
+    r = RedirectResponse("/", 303)
+    r.set_cookie(PROXY_COOKIE, cid, httponly=True, secure=True, samesite="lax")
+    return r
+
+
+@proxy.api_route("/{path:path}", methods=["GET", "POST"], dependencies=[Depends(admin)])
+async def proxy_pass(path: str, request: Request):
+    cid = request.cookies.get(PROXY_COOKIE, "")
+    row = get_clock(cid) if ID_RE.match(cid) else None
+    if not row:
+        return HTMLResponse("Часы не выбраны: откройте их из панели (кнопка «Веб-интерфейс»).", 400)
+    if not row["online"]:
+        return HTMLResponse("Часы не в сети.", 503)
+    body = await request.body()
+    if len(body) > 1200:
+        return HTMLResponse("Слишком большой запрос: через сервер нельзя загружать файлы и прошивку.", 413)
+    url = "/" + path + (("?" + request.url.query) if request.url.query else "")
+    cookie = "; ".join(f"{k}={v}" for k, v in request.cookies.items() if k != PROXY_COOKIE)
+    try:
+        raw = await broker.web_request(cid, request.method, url, cookie,
+                                       request.headers.get("content-type", ""), body.decode("utf-8", "replace"))
+    except HTTPException as e:
+        return HTMLResponse(f"Часы не ответили ({e.detail}).", e.status_code)
+    head, _, content = raw.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    try:
+        status = int(lines[0].split()[1])
+    except (IndexError, ValueError):
+        return HTMLResponse("Неверный ответ часов.", 502)
+    resp = Response(content, status)
+    for ln in lines[1:]:
+        k, _, v = ln.partition(":")
+        k, v = k.strip().lower(), v.strip()
+        if k not in PASS_HEADERS:
+            continue
+        if k == "location":
+            v = re.sub(r"^https?://[^/]+", "", v) or "/"
+        if k == "set-cookie":
+            resp.raw_headers.append((b"set-cookie", v.encode("latin-1")))
+        else:
+            resp.headers[k] = v
+    return resp

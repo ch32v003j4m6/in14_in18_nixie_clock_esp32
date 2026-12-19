@@ -36,19 +36,26 @@
 
 #ifdef IN_14
 #define YOUR_HOSTNAME "IN14-NIXIE" // Имя устройства для отображение в списке подключенных устройств роутера
+#define FW_MODEL "IN-14"
 #endif
 
 #ifdef IN_18
 #define YOUR_HOSTNAME "IN18-NIXIE" // Имя устройства для отображение в списке подключенных устройств роутера
+#define FW_MODEL "IN-18"
 #endif
 
 #ifdef IV_13
 #define YOUR_HOSTNAME "iv13-clock" // Имя устройства для отображение в списке подключенных устройств роутера
+#define FW_MODEL "IV-13"
 #endif
 
 #ifdef IV_20
 #define YOUR_HOSTNAME "iv20-clock" // Имя устройства для отображение в списке подключенных устройств роутера
+#define FW_MODEL "IV-20"
 #endif
+
+// версия прошивки для сервиса управления (cloud.h): дата и время сборки
+#define FW_VERSION __DATE__ " " __TIME__
 
 #define CS_ON (GPIO.out_w1ts = ((uint32_t)1 << 5))
 #define CS_OFF (GPIO.out_w1tc = ((uint32_t)1 << 5))

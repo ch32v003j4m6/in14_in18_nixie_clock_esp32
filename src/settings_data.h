@@ -3,7 +3,7 @@
 
 #define BRIGHT_MAX_LEVELS 8   // максимум уровней яркости индикаторов
 #define NAROD_MAX 8           // максимум датчиков narodmon с одного прибора
-#define CFG_VER 14            // версия миграции настроек (поле cfg_ver)
+#define CFG_VER 15            // версия миграции настроек (поле cfg_ver)
 
 #define ALARM_MAX 6
 struct AlarmCfg {
@@ -109,6 +109,11 @@ struct Data {
   byte anim_power;                          // степень затухания · 10
   byte anim_sync;                           // 1 — цифра лампы меняется, когда к ней приходит волна
   byte anim_sensor;                         // v14: 1 — во время анимации яркость по датчику, 0 — ручная
+  // сервис управления (cfg_ver 15, cloud.h)
+  byte cloud_enable;                        // 1 — подключаться к серверу
+  char cloud_host[64];                      // адрес сервера (домен или IP)
+  char cloud_key[33];                       // ключ регистрации (выдаёт владелец сервера)
+  char cloud_secret[33];                    // пароль этих часов на сервере (128 бит hex, создают сами часы)
 };
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));
@@ -121,10 +126,13 @@ void npwmHoldEnd();
 volatile bool settingsDirty = false;
 volatile uint32_t settingsDirtyAt = 0;
 
+volatile bool cloudSettingsDirty = false;   // сервис управления (cloud.h): отправить настройки на сервер
+
 void settingsChanged()
 {
   settingsDirtyAt = millis();
   settingsDirty = true;
+  cloudSettingsDirty = true;
 }
 
 void settingsWriteNow()

@@ -80,6 +80,8 @@ void ntpService() {
   }
 }
 
+void cloudService(bool online);   // cloud.h
+
 void networkTask(void* pvParameters) {
   while (1) {
     ntpService();
@@ -111,6 +113,7 @@ void networkTask(void* pvParameters) {
         if (!updateCryptoRates()) ratesRetryAt = millis() + 60000UL;
       }
       if (online) firstOnline = false;
+      cloudService(online);   // сервис управления (cloud.h)
 
     }
     vTaskDelay((time_synced ? 1000 : 250) / portTICK_PERIOD_MS);

@@ -28,6 +28,7 @@
 // интернет-сервисы и веб-интерфейс
 #include <net_services.h>
 #include <web_helpers.h>
+#include <cloud.h>
 #include <web_server.h>
 #include <web_info.h>
 #include <web_pages.h>

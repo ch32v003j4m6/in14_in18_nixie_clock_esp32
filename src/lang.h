@@ -61,6 +61,19 @@ const char* DATA_TYPE_SENSOR = ",t воздуха,t воды,t почвы,t то
 const char* DISPLAY_SECONDS_SWITCH[] = {"Вкл/выкл секунды", "On/off seconds"};
 const char* DISPLAY_DATA_LABEL[] = {"Данные дисплея", "Display data"};
 const char* DISPLAY_DATA_SHOW_SWITCH[] = {"Автопоказ", "Auto show"};
+// сервис управления (cloud.h)
+const char* CLOUD_NAME[] = {"Сервис управления", "Management service"};
+const char* CLOUD_ENABLE_NAME[] = {"Подключаться к сервису:", "Connect to the service:"};
+const char* CLOUD_HOST_NAME[] = {"Адрес сервера:", "Server address:"};
+const char* CLOUD_KEY_NAME[] = {"Ключ регистрации:", "Registration key:"};
+const char* CLOUD_ID_NAME[] = {"ID часов:", "Clock ID:"};
+const char* CLOUD_STATUS_NAME[] = {"Состояние:", "Status:"};
+const char* CLOUD_STATE_NAMES[2][6] = {
+  {"выключено", "ждёт сеть и время", "регистрация…", "подключение…", "подключено", "ошибка"},
+  {"off", "waiting for network and time", "registering…", "connecting…", "connected", "error"}};
+const char* CLOUD_ERR_NAMES[2][6] = {
+  {"", "неверный ключ регистрации", "ID занят другими часами — удалите их в панели", "нет связи с сервером", "сервер ответил", "брокер не пустил"},
+  {"", "wrong registration key", "ID is bound to another clock — delete it in the panel", "no connection to the server", "server replied", "broker refused"}};
 const char* WAVE_LABEL[] = {"Анимация яркости:", "Brightness animation:"};
 const char* WAVE_MODE_NAME[] = {"Режим:", "Mode:"};
 const char* WAVE_MODE_ARRAY[] = {"Волна справа налево,Волна слева направо,Волна туда-обратно,Вспышка сменившихся цифр,Случайные вспышки,Случайный",

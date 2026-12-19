@@ -1,0 +1,32 @@
+# Сервис управления часами: брокер MQTT + бэкенд (API регистрации и веб-панель).
+# Перед первым запуском: ./setup.sh (см. README.md)
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "8883:8883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./certs/server.crt:/mosquitto/certs/server.crt:ro
+      - ./certs/server.key:/mosquitto/certs/server.key:ro
+      - mosquitto-data:/mosquitto/data
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    ports:
+      - "18443:18443"
+    env_file: .env
+    environment:
+      - MQTT_HOST=mosquitto
+    volumes:
+      - ./certs/server.crt:/certs/server.crt:ro
+      - ./certs/server.key:/certs/server.key:ro
+      - backend-data:/data
+    depends_on:
+      - mosquitto
+
+volumes:
+  mosquitto-data:
+  backend-data:

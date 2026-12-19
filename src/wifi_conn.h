@@ -29,6 +29,9 @@ bool initWiFi()
   WiFi.setHostname(HOSTNAME);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
+  // без энергосбережения Wi-Fi: в нём часы просыпаются только к маякам точки доступа (~100 мс), и каждое
+  // подтверждение TCP ждёт маяка — передача на сервер управления шла 1,8 КБ за 100 мс. Часы питаются от сети
+  WiFi.setSleep(false);
   WiFi.begin(mydata.ssid, mydata.wifi_pass);
   Serial.println("Подключаемся к WiFi...");
   unsigned long currentMillis = millis();
@@ -108,6 +111,7 @@ void WiFiAutoReconnectFromAP()
   WiFi.mode(WIFI_AP_STA);
   WiFi.setHostname(HOSTNAME);
   WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);
   WiFi.begin(mydata.ssid, mydata.wifi_pass);
   log_add('I', "WiFi retry from AP: %s", mydata.ssid);
 }

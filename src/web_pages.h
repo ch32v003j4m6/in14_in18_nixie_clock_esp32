@@ -15,7 +15,7 @@ GP.THEME(GP_DARK);
   GP.TITLE(DEVICE_NAME[mydata.lng]);
   GP.PAGE_TITLE(PAGE_TITLE[mydata.lng]);
   GP.HR();
-  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct,altst,bztst"
+  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct,altst,bztst,cldst"
 #ifdef CATHODE_CLEAN
             ",cctst"
 #endif
@@ -63,6 +63,21 @@ GP.BLOCK_END();
   M_BOX(GP_CENTER, gpButtonMini("wifi_forget", SETTING_WIFI_FORGET_BTN[mydata.lng], "", GP_RED, "", 0, 1););
 GP.BLOCK_END();
   GP.FORM_END();
+
+#ifndef NO_CLOUD
+  // сервис управления (cloud.h): часы сами подключаются к серверу владельца
+  GP.FORM_BEGIN("/setting");
+  GP.BLOCK_THIN_BEGIN();
+  M_BOX(GP_CENTER, gpLabel(CLOUD_NAME[mydata.lng]););
+  GP.HR();
+  M_BOX(GP_LEFT, gpLabel(CLOUD_ENABLE_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("cloud_en", mydata.cloud_enable, GP_BLUE);););
+  M_BOX(GP_LEFT, gpLabel(CLOUD_HOST_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpText("cloud_host", "clocks.example.com", mydata.cloud_host, "100%", sizeof(mydata.cloud_host) - 1);););
+  M_BOX(GP_LEFT, gpLabel(CLOUD_KEY_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpText("cloud_key", "", mydata.cloud_key, "100%", sizeof(mydata.cloud_key) - 1);););
+  M_BOX(GP_LEFT, gpLabel(CLOUD_ID_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpLabel(cloudId);););
+  M_BOX(GP_LEFT, gpLabel(CLOUD_STATUS_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.LABEL(cloudStatusText(), "cldst");););
+  GP.BLOCK_END();
+  GP.FORM_END();
+#endif
 
   GP.FORM_BEGIN("/change_pass");
   GP.BLOCK_THIN_BEGIN();

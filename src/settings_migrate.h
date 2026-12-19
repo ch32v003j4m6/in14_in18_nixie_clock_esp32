@@ -305,6 +305,12 @@ bool sanitizeSettings()
   TERM(mydata.ssid); TERM(mydata.wifi_pass); TERM(mydata.owMapApiKey); TERM(mydata.owCity);
   TERM(mydata.NTPserver); TERM(mydata.NarodmoonApi); TERM(mydata.NarodmoonApiMD5);
   TERM(mydata.NarodmoonID); TERM(mydata.webPass);
+  TERM(mydata.cloud_host); TERM(mydata.cloud_key); TERM(mydata.cloud_secret);
+  if (mydata.cloud_enable > 1) { mydata.cloud_enable = 0; changed = true; }
+  for (const char* p = mydata.cloud_host; *p; p++)
+    if (!isalnum((unsigned char)*p) && *p != '.' && *p != '-') { mydata.cloud_host[0] = 0; changed = true; break; }
+  for (const char* p = mydata.cloud_key; *p; p++)
+    if (!isalnum((unsigned char)*p) && *p != '_' && *p != '-') { mydata.cloud_key[0] = 0; changed = true; break; }
 #undef TERM
   if (mydata.GMT < -12 || mydata.GMT > 12) { mydata.GMT = 7; changed = true; }
   if (mydata.lng > 1) { mydata.lng = 0; changed = true; }

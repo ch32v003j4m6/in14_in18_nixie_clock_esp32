@@ -104,6 +104,17 @@ void action(GyverPortal& ui) {
     if (ui.clickStr("ct", mydata.owCity, sizeof(mydata.owCity))) owm_request = true;
     if (ui.clickStr("api_narod", mydata.NarodmoonApi, sizeof(mydata.NarodmoonApi))) narod_request = true;
     if (ui.clickStr("id_narod", mydata.NarodmoonID, sizeof(mydata.NarodmoonID))) narod_request = true;
+    // сервис управления (cloud.h): адрес — только буквы, цифры, точка и дефис; ключ — буквы, цифры, _ и -
+    // (оба уходят в URL и JSON без экранирования)
+    if (ui.click("cloud_en")) { mydata.cloud_enable = ui.getBool("cloud_en"); cloudRestart = true; }
+    if (ui.clickStr("cloud_host", mydata.cloud_host, sizeof(mydata.cloud_host))) {
+      cloudFilter(mydata.cloud_host, ".-");
+      cloudRestart = true;
+    }
+    if (ui.clickStr("cloud_key", mydata.cloud_key, sizeof(mydata.cloud_key))) {
+      cloudFilter(mydata.cloud_key, "_-");
+      cloudRestart = true;
+    }
     if (ui.click("WiFi_List_Select")) {
       ui.copyInt("WiFi_List_Select", scan_list_idx);
       if (scan_list_idx < scan_count) strlcpy(mydata.ssid, scan_ssids[scan_list_idx].c_str(), sizeof(mydata.ssid));
@@ -263,6 +274,7 @@ void action(GyverPortal& ui) {
   }
   if (ui.update()) {
     if (ui.update("lg")) ui.answer(mydata.ssid);
+    if (ui.update("cldst")) ui.answer(cloudStatusText());
     if (ui.update("btc")) ui.answer(pricebtc);
     if (ui.update("eth")) ui.answer(priceeth);
     if (ui.update("usdrub")) ui.answer(usdRubRate);
