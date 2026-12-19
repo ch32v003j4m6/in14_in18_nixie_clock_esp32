@@ -1,5 +1,29 @@
 #include <lang.h>
 
+// Экономия флеша: макросы GyverPortal разворачивают вызовы со строковыми аргументами по умолчанию
+// в каждом месте страницы (~150 раз). Через отдельные не встраиваемые функции код страницы заметно меньше
+__attribute__((noinline)) void boxBegin(GPalign a) { GP.BOX_BEGIN(a); }
+__attribute__((noinline)) void boxEnd() { GP.BOX_END(); }
+#undef M_BOX1
+#undef M_BOX2
+#define M_BOX1(args) boxBegin(GP_JUSTIFY); args; boxEnd();
+#define M_BOX2(align, args) boxBegin(align); args; boxEnd();
+
+// Те же элементы GyverPortal, но строки передаются как const char* (без временных String в каждом вызове)
+__attribute__((noinline)) void gpLabel(const char* v) { GP.LABEL(v); }
+__attribute__((noinline)) void gpLabel(const String& v) { GP.LABEL(v); }
+__attribute__((noinline)) void gpLabel(const __FlashStringHelper* v) { GP.LABEL(String(v)); }
+__attribute__((noinline)) void gpSwitch(const char* id, bool v, PGM_P st = GP_GREEN) { GP.SWITCH(id, v, st); }
+__attribute__((noinline)) void gpCheck(const char* id, bool v, PGM_P st = GP_GREEN) { GP.CHECK(id, v, st); }
+__attribute__((noinline)) void gpSpinner(const char* id, float v, float mn, float mx, float step, uint16_t dec, PGM_P st, const char* w, bool dis) { GP.SPINNER(id, v, mn, mx, step, dec, st, w, dis); }
+__attribute__((noinline)) void gpSlider(const char* id, float v, float mn, float mx, float step, uint8_t dec, PGM_P st) { GP.SLIDER(id, v, mn, mx, step, dec, st); }
+__attribute__((noinline)) void gpSelect(const char* id, const char* list, int sel, bool nums = 0, bool dis = 0, bool rel = 0) { GP.SELECT(id, list, sel, nums, dis, rel); }
+__attribute__((noinline)) void gpSelect(const char* id, const String& list, int sel, bool nums = 0, bool dis = 0, bool rel = 0) { GP.SELECT(id, list, sel, nums, dis, rel); }
+__attribute__((noinline)) void gpButtonMini(const char* id, const char* text, const char* tar = "", PGM_P st = GP_GREEN, const char* w = "", bool dis = 0, bool rel = 0) { GP.BUTTON_MINI(id, text, tar, st, w, dis, rel); }
+__attribute__((noinline)) void gpButtonMini(const char* id, const String& text, const char* tar = "", PGM_P st = GP_GREEN, const char* w = "", bool dis = 0, bool rel = 0) { GP.BUTTON_MINI(id, text, tar, st, w, dis, rel); }
+__attribute__((noinline)) void gpText(const char* id, const char* place, const char* value, const char* w, int maxlen = 0) { GP.TEXT(id, place, value, w, maxlen); }
+__attribute__((noinline)) void gpText(const char* id, const char* place, const String& value, const char* w, int maxlen = 0) { GP.TEXT(id, place, value, w, maxlen); }
+
 byte buzzerIntervalToIdx(byte interval) {
   if (interval == 10) return 1;
   if (interval == 30) return 2;
@@ -22,19 +46,19 @@ void levelRows(const char* pLux, const char* pPct, const char* pRm, const char* 
     char nm[12];
     snprintf(nm, sizeof(nm), "%d:", i + 1);
     M_BOX(GP_LEFT,
-      GP.LABEL(nm);
+      gpLabel(nm);
       snprintf(nm, sizeof(nm), "%s%d", pLux, i);
       GP.NUMBER(nm, "", lux[i], "70px", i == 0);
       snprintf(nm, sizeof(nm), "%s%d", pPct, i);
-      GP.SLIDER(nm, pct[i], 0, 100, 1, 0, GP_BLUE);
+      gpSlider(nm, pct[i], 0, 100, 1, 0, GP_BLUE);
       if (i > 0 && n > 2) {
         snprintf(nm, sizeof(nm), "%s%d", pRm, i);
-        GP.BUTTON_MINI(nm, "X", "", GP_RED, "20px", 0, 1);
+        gpButtonMini(nm, "X", "", GP_RED, "20px", 0, 1);
       }
     );
   }
   if (n < BRIGHT_MAX_LEVELS) {
-    GP.BUTTON_MINI(addId, BRIGHT_ADD[mydata.lng], "", GP_BLUE, "90px", 0, 1);
+    gpButtonMini(addId, BRIGHT_ADD[mydata.lng], "", GP_BLUE, "90px", 0, 1);
     GP.BREAK();
   }
 }
@@ -267,6 +291,76 @@ void setupWebSecurity() {
   ui.server.on("/logdata", HTTP_GET, webLogData);
 }
 
+// Вкладка «Инфо»
+__attribute__((noinline)) void infoHead(const char* title) {
+  GP.SEND(F("<tr><td colspan=2 align=center><b>")); GP.SEND(title); GP.SEND(F("</b><hr></td></tr>"));
+}
+__attribute__((noinline)) void infoRow(const char* k, const String& v) {
+  GP.SEND(F("<tr><td align=left>")); GP.SEND(k); GP.SEND(F("</td><td align=right>")); GP.SEND(v); GP.SEND(F("</td></tr>"));
+}
+
+const char* resetReasonName() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "Power on";
+    case ESP_RST_EXT:      return "External reset";
+    case ESP_RST_SW:       return "Software restart";
+    case ESP_RST_PANIC:    return "Crash (panic)";
+    case ESP_RST_INT_WDT:  return "Interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "Task watchdog";
+    case ESP_RST_WDT:      return "Watchdog";
+    case ESP_RST_DEEPSLEEP:return "Deep sleep";
+    case ESP_RST_BROWNOUT: return "Brownout (power)";
+    case ESP_RST_SDIO:     return "SDIO";
+    default:               return "Unknown";
+  }
+}
+
+void infoPage() {
+  char b[48];
+  GP.SEND(F("<table style='width:100%'>"));
+  infoHead("Network");
+  wifi_mode_t m = WiFi.getMode();
+  infoRow("WiFi Mode", m == WIFI_AP ? "AP" : (m == WIFI_STA ? "STA" : "AP_STA"));
+  if (m != WIFI_AP) {
+    infoRow("SSID", WiFi.SSID());
+    infoRow("Local IP", WiFi.localIP().toString());
+    infoRow("Gateway", WiFi.gatewayIP().toString());
+    snprintf(b, sizeof(b), "%d dBm", WiFi.RSSI());
+    infoRow("RSSI", b);
+  }
+  if (m != WIFI_STA) infoRow("AP IP", WiFi.softAPIP().toString());
+  infoRow("mDNS", String(YOUR_HOSTNAME) + ".local");
+  infoRow("MAC Address", WiFi.macAddress());
+
+  infoHead("Memory");
+  snprintf(b, sizeof(b), "%u kB (min %u kB)", ESP.getFreeHeap() / 1024, ESP.getMinFreeHeap() / 1024);
+  infoRow("Free Heap", b);
+  snprintf(b, sizeof(b), "%u / %u kB", ESP.getSketchSize() / 1024, ESP.getFreeSketchSpace() / 1024);
+  infoRow("Firmware", b);
+  snprintf(b, sizeof(b), "%u / %u kB", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
+  infoRow("LittleFS", b);
+  snprintf(b, sizeof(b), "%u MB", ESP.getFlashChipSize() / (1024 * 1024));
+  infoRow("Flash", b);
+
+  infoHead("System");
+  snprintf(b, sizeof(b), "%s rev %d, %u MHz", ESP.getChipModel(), ESP.getChipRevision(), ESP.getCpuFreqMHz());
+  infoRow("Chip", b);
+  uint32_t s = millis() / 1000UL;
+  snprintf(b, sizeof(b), "%lud %02lu:%02lu:%02lu", (unsigned long)(s / 86400UL), (unsigned long)(s / 3600UL % 24), (unsigned long)(s / 60UL % 60), (unsigned long)(s % 60));
+  infoRow("Uptime", b);
+  infoRow("Last reset", resetReasonName());
+  if (time_synced) {
+    snprintf(b, sizeof(b), "%02d:%02d:%02d %02d.%02d.%02d", hour, minute, second, dayOfMonth, month + 1, year);
+    infoRow("Time", b);
+  } else infoRow("Time", "not synced");
+
+  infoHead("Version");
+  infoRow("Firmware", YOUR_HOSTNAME " " __DATE__ " " __TIME__);
+  infoRow("SDK", ESP.getSdkVersion());
+  infoRow("GyverPortal", GP_VERSION);
+  GP.SEND(F("</table>"));
+}
+
 // Значение из веб-запроса в допустимых пределах (страница ограничивает их только в браузере)
 template <typename T>
 bool clickClamp(const char* name, T& v, long lo, long hi) {
@@ -307,9 +401,9 @@ GP.THEME(GP_DARK);
   if (!curReqAuth) {
     GP.BLOCK_THIN_BEGIN();
     GP.FORM_BEGIN("/login");
-    M_BOX(GP_CENTER, GP.LABEL(WEB_LOGIN_TITLE[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(WEB_LOGIN_TITLE[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(WEB_LOGIN_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.PASS("login_pass", "Password", "", "100%", 31, "", false, true);););
+    M_BOX(GP_LEFT, gpLabel(WEB_LOGIN_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.PASS("login_pass", "Password", "", "100%", 31, "", false, true);););
     GP.BREAK();
     M_BOX(GP_CENTER, GP.SUBMIT_MINI(WEB_LOGIN_BUTTON[mydata.lng], GP_BLUE););
     GP.FORM_END();
@@ -324,36 +418,36 @@ GP.THEME(GP_DARK);
     GP.FORM_BEGIN("/setting");
 
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL(SETTING_TIME_NAME[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(SETTING_TIME_NAME[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_NTP_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("ntp", "Ntp", mydata.NTPserver, "100%");););
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_TIMEZONE_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("timeZone", SETTING_TIMEZONE_GMT, mydata.GMT + 12, 0);););
-    M_BOX(GP_CENTER, GP.BUTTON_MINI("sntp_btn", SETTING_NTP_SYNC_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
+    M_BOX(GP_LEFT, gpLabel(SETTING_NTP_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpText("ntp", "Ntp", mydata.NTPserver, "100%");););
+    M_BOX(GP_LEFT, gpLabel(SETTING_TIMEZONE_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("timeZone", SETTING_TIMEZONE_GMT, mydata.GMT + 12, 0);););
+    M_BOX(GP_CENTER, gpButtonMini("sntp_btn", SETTING_NTP_SYNC_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
     
-  M_BOX(GP_LEFT, GP.LABEL(SETTING_NTP_PERIODIC[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("ntp_sync_enable", mydata.ntp_sync_enable, GP_BLUE);););
-  M_BOX(GP_LEFT, GP.LABEL(SETTING_NTP_PERIODIC_LABEL[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("ntp_sync_interval", mydata.ntp_sync_interval, 10, 1440, 10, 0, GP_BLUE, "50px", 0);););
+  M_BOX(GP_LEFT, gpLabel(SETTING_NTP_PERIODIC[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("ntp_sync_enable", mydata.ntp_sync_enable, GP_BLUE);););
+  M_BOX(GP_LEFT, gpLabel(SETTING_NTP_PERIODIC_LABEL[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("ntp_sync_interval", mydata.ntp_sync_interval, 10, 1440, 10, 0, GP_BLUE, "50px", 0);););
 GP.BLOCK_END();
 
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL(SETTING_NETWORK_CONNECTION[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(SETTING_NETWORK_CONNECTION[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, GP.BUTTON_MINI("scan_btn", SETTING_NETWORK_SCAN_BTN[mydata.lng], "", GP_BLUE, "", 0, 1); M_BOX(GP_RIGHT, GP.SELECT("WiFi_List_Select", WiFI_List, scan_list_idx, 0, 0, 1);););
+    M_BOX(GP_LEFT, gpButtonMini("scan_btn", SETTING_NETWORK_SCAN_BTN[mydata.lng], "", GP_BLUE, "", 0, 1); M_BOX(GP_RIGHT, gpSelect("WiFi_List_Select", WiFI_List, scan_list_idx, 0, 0, 1);););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_NETWORK_WIFI_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("lg", "Login", mydata.ssid, "100%");););
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_NETWORK_WIFI_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("ps", "Password", mydata.wifi_pass, "100%", sizeof(mydata.wifi_pass) - 1);));
+    M_BOX(GP_LEFT, gpLabel(SETTING_NETWORK_WIFI_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpText("lg", "Login", mydata.ssid, "100%");););
+    M_BOX(GP_LEFT, gpLabel(SETTING_NETWORK_WIFI_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, gpText("ps", "Password", mydata.wifi_pass, "100%", sizeof(mydata.wifi_pass) - 1);));
     GP.BREAK();
-    M_BOX(GP_CENTER, GP.BUTTON_MINI("wifi_btn", SETTING_WIFI_CONNECT_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
+    M_BOX(GP_CENTER, gpButtonMini("wifi_btn", SETTING_WIFI_CONNECT_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
   GP.BREAK();
-  M_BOX(GP_CENTER, GP.BUTTON_MINI("wifi_forget", SETTING_WIFI_FORGET_BTN[mydata.lng], "", GP_RED, "", 0, 1););
+  M_BOX(GP_CENTER, gpButtonMini("wifi_forget", SETTING_WIFI_FORGET_BTN[mydata.lng], "", GP_RED, "", 0, 1););
 GP.BLOCK_END();
   GP.FORM_END();
 
   GP.FORM_BEGIN("/change_pass");
   GP.BLOCK_THIN_BEGIN();
-  M_BOX(GP_CENTER, GP.LABEL(SETTING_WEB_AUTH_NAME[mydata.lng]););
+  M_BOX(GP_CENTER, gpLabel(SETTING_WEB_AUTH_NAME[mydata.lng]););
   GP.HR();
-  M_BOX(GP_LEFT, GP.LABEL(SETTING_WEB_AUTH_OLD_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.PASS("web_old_pass", "Old password", "", "100%", 31, "", false, false);););
-  M_BOX(GP_LEFT, GP.LABEL(SETTING_WEB_AUTH_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.PASS("web_new_pass", "New password", "", "100%", 31, "", false, false);););
+  M_BOX(GP_LEFT, gpLabel(SETTING_WEB_AUTH_OLD_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.PASS("web_old_pass", "Old password", "", "100%", 31, "", false, false);););
+  M_BOX(GP_LEFT, gpLabel(SETTING_WEB_AUTH_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.PASS("web_new_pass", "New password", "", "100%", 31, "", false, false);););
   GP.BREAK();
   M_BOX(GP_CENTER, GP.SUBMIT_MINI(SETTING_WEB_AUTH_SAVE_BTN[mydata.lng], GP_BLUE););   // как остальные кнопки настроек
   GP.BLOCK_END();
@@ -363,58 +457,58 @@ GP.BLOCK_END();
   GP.BLOCK_THIN_BEGIN();
 M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_blank\">OpenWeatherMap.org</a>"), "", GP_DEFAULT, 0, 1););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_OP_APIKEY[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("ap", "ApiKey", mydata.owMapApiKey, "100%");););
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_OP_CITY[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("ct", "City", mydata.owCity, "100%");););
+    M_BOX(GP_LEFT, gpLabel(SETTING_OP_APIKEY[mydata.lng]); M_BOX(GP_RIGHT, gpText("ap", "ApiKey", mydata.owMapApiKey, "100%");););
+    M_BOX(GP_LEFT, gpLabel(SETTING_OP_CITY[mydata.lng]); M_BOX(GP_RIGHT, gpText("ct", "City", mydata.owCity, "100%");););
     GP.BREAK();
-    M_BOX(GP_CENTER, GP.BUTTON_MINI("op_btn", SETTING_OP_SYNC_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
+    M_BOX(GP_CENTER, gpButtonMini("op_btn", SETTING_OP_SYNC_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
     GP.BLOCK_END();
 
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL(SETTING_NAROD_NAME[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(SETTING_NAROD_NAME[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_NAROD_APIKEY[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("api_narod", "ApiKey", mydata.NarodmoonApi, "100%");););
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_NAROD_ID[mydata.lng]); M_BOX(GP_RIGHT, GP.TEXT("id_narod", "ID", mydata.NarodmoonID, "45%", 4);););
+    M_BOX(GP_LEFT, gpLabel(SETTING_NAROD_APIKEY[mydata.lng]); M_BOX(GP_RIGHT, gpText("api_narod", "ApiKey", mydata.NarodmoonApi, "100%");););
+    M_BOX(GP_LEFT, gpLabel(SETTING_NAROD_ID[mydata.lng]); M_BOX(GP_RIGHT, gpText("id_narod", "ID", mydata.NarodmoonID, "45%", 4);););
     GP.BREAK();
-    M_BOX(GP_CENTER, GP.LABEL(SETTING_NAROD_SENSORS_LABEL[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(SETTING_NAROD_SENSORS_LABEL[mydata.lng]););
     GP.HR();
     if (!mydata.NarodmoonApi[0] || !mydata.NarodmoonID[0]) {
-      M_BOX(GP_CENTER, GP.LABEL(NAROD_NOT_SET[mydata.lng]););
+      M_BOX(GP_CENTER, gpLabel(NAROD_NOT_SET[mydata.lng]););
     } else {
       // датчики найдены автоматически (narodmonUpdate), вид определён по коду type / единице
       xSemaphoreTake(srcMutex, portMAX_DELAY);
-      if (narod_dev_name[0]) { M_BOX(GP_CENTER, GP.LABEL(narod_dev_name);); }
+      if (narod_dev_name[0]) { M_BOX(GP_CENTER, gpLabel(narod_dev_name);); }
       if (narod_status[0]) { M_BOX(GP_CENTER, GP.LABEL(narod_status, "", GP_RED);); }
-      else if (!narod_count) { M_BOX(GP_CENTER, GP.LABEL(NAROD_NONE[mydata.lng]);); }
+      else if (!narod_count) { M_BOX(GP_CENTER, gpLabel(NAROD_NONE[mydata.lng]);); }
       narodTable(false);
       xSemaphoreGive(srcMutex);
     }
-    M_BOX(GP_CENTER, GP.BUTTON_MINI("narod_btn", SETTING_NAROD_SYNC_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
+    M_BOX(GP_CENTER, gpButtonMini("narod_btn", SETTING_NAROD_SYNC_BTN[mydata.lng], "", GP_BLUE, "", 0, 1););
     GP.BLOCK_END();
 
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_LEFT, GP.LABEL(SETTING_LANGUAGE[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("lng", SETTING_LANGUAGE_ARRAY, mydata.lng, 0, 0, 1);); GP.BREAK(););
-    M_BOX(GP_LEFT, GP.LABEL(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("seconds_switch", mydata.seconds_switch, GP_BLUE);););
+    M_BOX(GP_LEFT, gpLabel(SETTING_LANGUAGE[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("lng", SETTING_LANGUAGE_ARRAY, mydata.lng, 0, 0, 1);); GP.BREAK(););
+    M_BOX(GP_LEFT, gpLabel(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("seconds_switch", mydata.seconds_switch, GP_BLUE);););
     GP.BLOCK_END();
 
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL(REBOOT_LABEL[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(REBOOT_LABEL[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(REBOOT_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("reboot_enable", mydata.reboot_enable, GP_BLUE);););
+    M_BOX(GP_LEFT, gpLabel(REBOOT_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("reboot_enable", mydata.reboot_enable, GP_BLUE);););
     GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(REBOOT_TIME[mydata.lng]);
-      GP.SPINNER("reboot_hour", mydata.reboot_hour, 0, 23, 1, 0, GP_BLUE, "40px", 0);
-      GP.LABEL(":");
-      GP.SPINNER("reboot_min", mydata.reboot_minute, 0, 59, 1, 0, GP_BLUE, "40px", 0);
+    M_BOX(GP_LEFT, gpLabel(REBOOT_TIME[mydata.lng]);
+      gpSpinner("reboot_hour", mydata.reboot_hour, 0, 23, 1, 0, GP_BLUE, "40px", 0);
+      gpLabel(":");
+      gpSpinner("reboot_min", mydata.reboot_minute, 0, 59, 1, 0, GP_BLUE, "40px", 0);
     );
     GP.BREAK();
     GP.BLOCK_END();
 
-    GP.BUTTON_MINI("rst", SETTING_RESTART_BTN[mydata.lng], "", GP_BLUE, "", 0, 1);
+    gpButtonMini("rst", SETTING_RESTART_BTN[mydata.lng], "", GP_BLUE, "", 0, 1);
     GP.FORM_END();
 
   } else if (ui.uri("/info")) {
     GP.BLOCK_THIN_BEGIN();
-    GP.SYSTEM_INFO("1.0");
+    infoPage();   // вместо GP.SYSTEM_INFO: то же самое компактнее (~4 КБ флеша) плюс версия и причина перезагрузки
     GP.BLOCK_END();
 
   } else if (ui.uri("/firmware")) {
@@ -426,10 +520,10 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
 
   } else if (ui.uri("/log")) {
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL(LOG_TITLE[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(LOG_TITLE[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(LOG_VERBOSE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("log_verbose", log_verbose, GP_BLUE);););
-    M_BOX(GP_CENTER, GP.BUTTON_MINI("log_clear", LOG_CLEAR[mydata.lng], "", GP_RED, "", 0, 1););
+    M_BOX(GP_LEFT, gpLabel(LOG_VERBOSE[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("log_verbose", log_verbose, GP_BLUE);););
+    M_BOX(GP_CENTER, gpButtonMini("log_clear", LOG_CLEAR[mydata.lng], "", GP_RED, "", 0, 1););
     GP.HR();
     // новые записи сверху; страница сама подгружает изменения раз в 2 с (/logdata)
     uint32_t seq;
@@ -444,26 +538,26 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
 
   } else {
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL("CoinGecko"););
+    M_BOX(GP_CENTER, gpLabel("CoinGecko"););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL("BTC:"); GP.LABEL(" ", "btc"); GP.LABEL("$"); GP.BREAK(););
-    M_BOX(GP_LEFT, GP.LABEL("ETH:"); GP.LABEL(" ", "eth"); GP.LABEL("$"); GP.BREAK(););
-    M_BOX(GP_LEFT, GP.LABEL("USD/RUB:"); GP.LABEL(" ", "usdrub"); GP.BREAK(););
+    M_BOX(GP_LEFT, gpLabel("BTC:"); GP.LABEL(" ", "btc"); gpLabel("$"); GP.BREAK(););
+    M_BOX(GP_LEFT, gpLabel("ETH:"); GP.LABEL(" ", "eth"); gpLabel("$"); GP.BREAK(););
+    M_BOX(GP_LEFT, gpLabel("USD/RUB:"); GP.LABEL(" ", "usdrub"); GP.BREAK(););
     GP.BLOCK_END();
 
     if (owm_valid) {
       GP.BLOCK_THIN_BEGIN();
-      M_BOX(GP_CENTER, GP.LABEL(String("OpenWeatherMap: ") + mydata.owCity););
+      M_BOX(GP_CENTER, gpLabel(String("OpenWeatherMap: ") + mydata.owCity););
       GP.HR();
-      M_BOX(GP_LEFT, GP.LABEL("Temperature:"); GP.LABEL(" ", "optemp"); GP.LABEL("C"); GP.BREAK(););
-      M_BOX(GP_LEFT, GP.LABEL("Humidity:"); GP.LABEL(" ", "ophum"); GP.LABEL("%"); GP.BREAK(););
-      M_BOX(GP_LEFT, GP.LABEL("Pressure:"); GP.LABEL(" ", "oppres"); GP.LABEL("hPa"); GP.BREAK(););
+      M_BOX(GP_LEFT, gpLabel("Temperature:"); GP.LABEL(" ", "optemp"); gpLabel("C"); GP.BREAK(););
+      M_BOX(GP_LEFT, gpLabel("Humidity:"); GP.LABEL(" ", "ophum"); gpLabel("%"); GP.BREAK(););
+      M_BOX(GP_LEFT, gpLabel("Pressure:"); GP.LABEL(" ", "oppres"); gpLabel("hPa"); GP.BREAK(););
       GP.BLOCK_END();
     }
 
     if (mydata.NarodmoonApi[0] != '\0' && mydata.NarodmoonID[0] != '\0') {
       GP.BLOCK_THIN_BEGIN();
-      M_BOX(GP_CENTER, GP.LABEL(F("Narodmon.ru")););
+      M_BOX(GP_CENTER, gpLabel(F("Narodmon.ru")););
       GP.HR();
       xSemaphoreTake(srcMutex, portMAX_DELAY);
       if (narod_status[0]) { M_BOX(GP_CENTER, GP.LABEL(narod_status, "", GP_RED);); }
@@ -474,187 +568,187 @@ M_BOX(GP_CENTER, GP.LABEL(F("<a href=\"https://openweathermap.org\" target=\"_bl
 
     // Будильники: до ALARM_MAX, у каждого своё время, дни недели, мелодия, длительность и громкость
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL(ALARM_LABEL[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(ALARM_LABEL[mydata.lng]););
     GP.HR();
-    if (mydata.alarm_count == 0) { M_BOX(GP_CENTER, GP.LABEL(ALARM_NONE[mydata.lng]);); }
+    if (mydata.alarm_count == 0) { M_BOX(GP_CENTER, gpLabel(ALARM_NONE[mydata.lng]);); }
     for (byte i = 0; i < mydata.alarm_count && i < ALARM_MAX; i++) {
       const AlarmCfg& a = mydata.alarms[i];
       char id[12];
       if (i) GP.HR();
       M_BOX(GP_LEFT,
-        GP.LABEL(String(ALARM_LABEL[mydata.lng]) + " " + (i + 1));
+        gpLabel(String(ALARM_LABEL[mydata.lng]) + " " + (i + 1));
         M_BOX(GP_RIGHT, {
           snprintf(id, sizeof(id), "al_en%d", i);
-          GP.SWITCH(id, a.enable, GP_RED);
+          gpSwitch(id, a.enable, GP_RED);
           snprintf(id, sizeof(id), "al_rm%d", i);
-          GP.BUTTON_MINI(id, "X", "", GP_RED, "30px", 0, 1);
+          gpButtonMini(id, "X", "", GP_RED, "30px", 0, 1);
         });
       );
-      M_BOX(GP_LEFT, GP.LABEL(ALARM_TIME[mydata.lng]); {
+      M_BOX(GP_LEFT, gpLabel(ALARM_TIME[mydata.lng]); {
         snprintf(id, sizeof(id), "al_h%d", i);
-        GP.SPINNER(id, a.hour, 0, 23, 1, 0, GP_BLUE, "40px", 0);
-        GP.LABEL(":");
+        gpSpinner(id, a.hour, 0, 23, 1, 0, GP_BLUE, "40px", 0);
+        gpLabel(":");
         snprintf(id, sizeof(id), "al_m%d", i);
-        GP.SPINNER(id, a.minute, 0, 59, 1, 0, GP_BLUE, "40px", 0);
+        gpSpinner(id, a.minute, 0, 59, 1, 0, GP_BLUE, "40px", 0);
       });
       // дни недели: подпись над галочкой, 7 колонок помещаются в ширину блока (.aldays в стиле страницы)
-      M_BOX(GP_LEFT, GP.LABEL(ALARM_DAYS_LABEL[mydata.lng]););
+      M_BOX(GP_LEFT, gpLabel(ALARM_DAYS_LABEL[mydata.lng]););
       GP.SEND(F("<div class='aldays'>"));
       for (byte d = 0; d < 7; d++) {
         snprintf(id, sizeof(id), "al_d%d_%d", i, d);
         GP.SEND(F("<div class='alday'>"));
-        GP.LABEL(ALARM_DAY_NAMES[mydata.lng][d]);
-        GP.CHECK(id, a.days & (1 << d), GP_BLUE);
+        gpLabel(ALARM_DAY_NAMES[mydata.lng][d]);
+        gpCheck(id, a.days & (1 << d), GP_BLUE);
         GP.SEND(F("</div>"));
       }
       GP.SEND(F("</div>\n"));
-      M_BOX(GP_LEFT, GP.LABEL(ALARM_MELODY[mydata.lng]); {
+      M_BOX(GP_LEFT, gpLabel(ALARM_MELODY[mydata.lng]); {
         snprintf(id, sizeof(id), "al_mel%d", i);
-        GP.SELECT(id, ALARM_MELODY_OPTIONS[mydata.lng], a.melody, 0, 0, 0);
+        gpSelect(id, ALARM_MELODY_OPTIONS[mydata.lng], a.melody, 0, 0, 0);
       });
-      M_BOX(GP_LEFT, GP.LABEL(ALARM_DURATION[mydata.lng]); M_BOX(GP_RIGHT, {
+      M_BOX(GP_LEFT, gpLabel(ALARM_DURATION[mydata.lng]); M_BOX(GP_RIGHT, {
         snprintf(id, sizeof(id), "al_dur%d", i);
-        GP.SPINNER(id, a.duration, 5, 120, 5, 0, GP_BLUE, "50px", 0);
+        gpSpinner(id, a.duration, 5, 120, 5, 0, GP_BLUE, "50px", 0);
       }););
-      M_BOX(GP_LEFT, GP.LABEL(ALARM_VOLUME[mydata.lng]); M_BOX(GP_RIGHT, {
+      M_BOX(GP_LEFT, gpLabel(ALARM_VOLUME[mydata.lng]); M_BOX(GP_RIGHT, {
         snprintf(id, sizeof(id), "al_vol%d", i);
-        GP.SPINNER(id, a.volume, 0, 100, 5, 0, GP_BLUE, "50px", 0);
+        gpSpinner(id, a.volume, 0, 100, 5, 0, GP_BLUE, "50px", 0);
       }););
       // проверка мелодии с настройками этого будильника; надпись обновляется раз в секунду (GP.UPDATE "altst")
-      M_BOX(GP_LEFT, GP.LABEL(ALARM_TEST[mydata.lng]); M_BOX(GP_RIGHT, {
+      M_BOX(GP_LEFT, gpLabel(ALARM_TEST[mydata.lng]); M_BOX(GP_RIGHT, {
         bool playing = (alarm_state == ALARM_PLAYING && alarm_active == i) || alarm_test_cmd == i + 1;
         snprintf(id, sizeof(id), "al_t%d", i);
-        GP.BUTTON_MINI(id, playing ? ALARM_TEST_STOP[mydata.lng] : ALARM_TEST_START[mydata.lng], "", playing ? GP_RED : GP_GREEN, "80px");
+        gpButtonMini(id, playing ? ALARM_TEST_STOP[mydata.lng] : ALARM_TEST_START[mydata.lng], "", playing ? GP_RED : GP_GREEN, "80px");
       }););
     }
     if (mydata.alarm_count < ALARM_MAX) {
       GP.HR();
-      M_BOX(GP_CENTER, GP.BUTTON_MINI("al_add", ALARM_ADD[mydata.lng], "", GP_BLUE, "130px", 0, 1););
+      M_BOX(GP_CENTER, gpButtonMini("al_add", ALARM_ADD[mydata.lng], "", GP_BLUE, "130px", 0, 1););
     }
     GP.SEND(F("<input type='hidden' name='_eval' id='altst'>\n"));
     GP.BLOCK_END();
 
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL(BUZZER_LABEL[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(BUZZER_LABEL[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(BUZZER_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("buzzer_enable", mydata.buzzer_enable, GP_BLUE);););
+    M_BOX(GP_LEFT, gpLabel(BUZZER_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("buzzer_enable", mydata.buzzer_enable, GP_BLUE);););
     GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(BUZZER_MELODY[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("buzzer_melody", BUZZER_MELODY_OPTIONS[mydata.lng], mydata.buzzer_melody_idx, 0, 0, 1);););
+    M_BOX(GP_LEFT, gpLabel(BUZZER_MELODY[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("buzzer_melody", BUZZER_MELODY_OPTIONS[mydata.lng], mydata.buzzer_melody_idx, 0, 0, 1);););
     GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(BUZZER_INTERVAL[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("buzzer_interval", BUZZER_INTERVAL_OPTIONS[mydata.lng], buzzerIntervalToIdx(mydata.buzzer_interval), 0, 0, 1);););
+    M_BOX(GP_LEFT, gpLabel(BUZZER_INTERVAL[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("buzzer_interval", BUZZER_INTERVAL_OPTIONS[mydata.lng], buzzerIntervalToIdx(mydata.buzzer_interval), 0, 0, 1);););
     GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(BUZZER_DURATION[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("buzzer_duration", mydata.buzzer_duration, 50, 2000, 50, 0, GP_BLUE, "60px", 0);););
+    M_BOX(GP_LEFT, gpLabel(BUZZER_DURATION[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("buzzer_duration", mydata.buzzer_duration, 50, 2000, 50, 0, GP_BLUE, "60px", 0);););
     GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(BUZZER_VOLUME[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("buzzer_volume", mydata.buzzer_volume, 5, 100, 5, 0, GP_BLUE, "50px", 0);););
+    M_BOX(GP_LEFT, gpLabel(BUZZER_VOLUME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("buzzer_volume", mydata.buzzer_volume, 5, 100, 5, 0, GP_BLUE, "50px", 0);););
     GP.BREAK();
     // проверка сигнала: повторяется, пока не нажата «Стоп» (не дольше 30 с)
-    M_BOX(GP_LEFT, GP.LABEL(ALARM_TEST[mydata.lng]);
+    M_BOX(GP_LEFT, gpLabel(ALARM_TEST[mydata.lng]);
       M_BOX(GP_RIGHT, {
         bool playing = buzzer_testing || buzzer_test_cmd == 1;
-        GP.BUTTON_MINI("buzzer_test", playing ? ALARM_TEST_STOP[mydata.lng] : ALARM_TEST_START[mydata.lng], "", playing ? GP_RED : GP_GREEN, "80px");
+        gpButtonMini("buzzer_test", playing ? ALARM_TEST_STOP[mydata.lng] : ALARM_TEST_START[mydata.lng], "", playing ? GP_RED : GP_GREEN, "80px");
       });
     );
     GP.SEND(F("<input type='hidden' name='_eval' id='bztst'>\n"));
     GP.BLOCK_END();
 
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL(DISPLAY_DATA_LABEL[mydata.lng]););
+    M_BOX(GP_CENTER, gpLabel(DISPLAY_DATA_LABEL[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(DISPLAY_DATA_SHOW_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("auto_show_switch", mydata.autoshow_switch, GP_BLUE); GP.SPINNER("autoshow_sec", mydata.autoshow_min, 5, 255, 1, 0, GP_BLUE, "50px", 0);););
+    M_BOX(GP_LEFT, gpLabel(DISPLAY_DATA_SHOW_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("auto_show_switch", mydata.autoshow_switch, GP_BLUE); gpSpinner("autoshow_sec", mydata.autoshow_min, 5, 255, 1, 0, GP_BLUE, "50px", 0);););
     GP.BREAK();
     for (byte i = 0; i < mydata.autoshow_slots; i++) {
       char buf[20];
       snprintf(buf, sizeof(buf), "%d:", i + 1);
       M_BOX(GP_LEFT,
-        GP.LABEL(buf);
+        gpLabel(buf);
         snprintf(buf, sizeof(buf), "sa%d", i);
-        GP.SELECT(buf, SensorsAutoShowSelect2, mydata.autoshow_select[i + 1], 0, 0, 1);
+        gpSelect(buf, SensorsAutoShowSelect2, mydata.autoshow_select[i + 1], 0, 0, 1);
         M_BOX(GP_RIGHT,
           snprintf(buf, sizeof(buf), "se%d", i);
-          GP.SPINNER(buf, mydata.autoshow_select_sec[i + 1], 0, 30, 1, 0, GP_BLUE, "50px", 0);
+          gpSpinner(buf, mydata.autoshow_select_sec[i + 1], 0, 30, 1, 0, GP_BLUE, "50px", 0);
           snprintf(buf, sizeof(buf), "rm%d", i);
-          GP.BUTTON_MINI(buf, "X", "", GP_RED, "20px", 0, 1);
+          gpButtonMini(buf, "X", "", GP_RED, "20px", 0, 1);
         );
       );
       GP.BREAK();
     }
     if (mydata.autoshow_slots < 5) {
-      GP.BUTTON_MINI("add_slot", ADD_SLOT_BTN[mydata.lng], "", GP_BLUE, "80px", 0, 1);
+      gpButtonMini("add_slot", ADD_SLOT_BTN[mydata.lng], "", GP_BLUE, "80px", 0, 1);
       GP.BREAK();
     }
     GP.BREAK();
-M_BOX(GP_LEFT, GP.LABEL(SETTING_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("anim_change", SETTING_ANIM_ARRAY[mydata.lng], mydata.anim_change, 0, 0, 1);););
+M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("anim_change", SETTING_ANIM_ARRAY[mydata.lng], mydata.anim_change, 0, 0, 1);););
 GP.BREAK();
-M_BOX(GP_LEFT, GP.LABEL(SETTING_ANIM_SEC_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("anim_change_sec", mydata.anim_change_sec, 3, 300, 1, 0, GP_BLUE, "60px", 0);););
+M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_SEC_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("anim_change_sec", mydata.anim_change_sec, 3, 300, 1, 0, GP_BLUE, "60px", 0);););
 
 
 GP.BREAK();
-M_BOX(GP_LEFT, GP.LABEL(DISPLAY_MODE_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("animdots", DISPLAY_MODE_ANIM_ARRAY[mydata.lng], mydata.animdots, 0, 0, 1);););
+M_BOX(GP_LEFT, gpLabel(DISPLAY_MODE_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("animdots", DISPLAY_MODE_ANIM_ARRAY[mydata.lng], mydata.animdots, 0, 0, 1);););
 #if defined(IV_13) || defined(IV_20)
 GP.BREAK();
-M_BOX(GP_LEFT, GP.LABEL(DISPLAY_DOTS_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("iv13_dots_anim", DISPLAY_DOTS_ANIM_ARRAY[mydata.lng], mydata.iv13_dots_anim, 0, 0, 1);););
+M_BOX(GP_LEFT, gpLabel(DISPLAY_DOTS_ANIM_NAME[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("iv13_dots_anim", DISPLAY_DOTS_ANIM_ARRAY[mydata.lng], mydata.iv13_dots_anim, 0, 0, 1);););
 GP.BREAK();
-M_BOX(GP_LEFT, GP.LABEL(DISPLAY_DOTS_RANDOM_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("dots_switch", mydata.dots_switch, GP_BLUE);););
+M_BOX(GP_LEFT, gpLabel(DISPLAY_DOTS_RANDOM_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("dots_switch", mydata.dots_switch, GP_BLUE);););
 #endif
 GP.HR();
-M_BOX(GP_LEFT, GP.LABEL(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("seconds_switch", mydata.seconds_switch, GP_BLUE);););
+M_BOX(GP_LEFT, gpLabel(DISPLAY_SECONDS_SWITCH[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("seconds_switch", mydata.seconds_switch, GP_BLUE);););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL(OFFTIME_LABEL[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("offtime_enable", mydata.offtime_enable, GP_BLUE);););
+    M_BOX(GP_LEFT, gpLabel(OFFTIME_LABEL[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("offtime_enable", mydata.offtime_enable, GP_BLUE);););
     GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(OFFTIME_START[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("offtime_start_h", mydata.offtime_start_h, 0, 23, 1, 0, GP_BLUE, "50px", 0); GP.LABEL(":"); GP.SPINNER("offtime_start_m", mydata.offtime_start_m, 0, 59, 1, 0, GP_BLUE, "50px", 0);););
+    M_BOX(GP_LEFT, gpLabel(OFFTIME_START[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("offtime_start_h", mydata.offtime_start_h, 0, 23, 1, 0, GP_BLUE, "50px", 0); gpLabel(":"); gpSpinner("offtime_start_m", mydata.offtime_start_m, 0, 59, 1, 0, GP_BLUE, "50px", 0);););
     GP.BREAK();
-    M_BOX(GP_LEFT, GP.LABEL(OFFTIME_END[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("offtime_end_h", mydata.offtime_end_h, 0, 23, 1, 0, GP_BLUE, "50px", 0); GP.LABEL(":"); GP.SPINNER("offtime_end_m", mydata.offtime_end_m, 0, 59, 1, 0, GP_BLUE, "50px", 0);););
+    M_BOX(GP_LEFT, gpLabel(OFFTIME_END[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("offtime_end_h", mydata.offtime_end_h, 0, 23, 1, 0, GP_BLUE, "50px", 0); gpLabel(":"); gpSpinner("offtime_end_m", mydata.offtime_end_m, 0, 59, 1, 0, GP_BLUE, "50px", 0);););
     GP.HR();
     GP.BLOCK_END();
 
   GP.BLOCK_THIN_BEGIN();
-  M_BOX(GP_CENTER, GP.LABEL(WS2812_LABEL[mydata.lng]););
+  M_BOX(GP_CENTER, gpLabel(WS2812_LABEL[mydata.lng]););
   GP.HR();
-  M_BOX(GP_LEFT, GP.LABEL(WS2812_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("ws2812_enable", mydata.ws2812_enable, GP_BLUE);););
-  M_BOX(GP_LEFT, GP.LABEL(WS2812_ANIM[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("ws2812_anim", WS2812_ANIM_ARRAY[mydata.lng], mydata.ws2812_anim, 0, 0, 1);););
-  M_BOX(GP_LEFT, GP.LABEL(WS2812_RANDOM_SEC[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("ws2812_random_sec", mydata.ws2812_random_sec, 1, 255, 1, 0, GP_BLUE, "60px", 0);););
+  M_BOX(GP_LEFT, gpLabel(WS2812_ENABLE[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("ws2812_enable", mydata.ws2812_enable, GP_BLUE);););
+  M_BOX(GP_LEFT, gpLabel(WS2812_ANIM[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("ws2812_anim", WS2812_ANIM_ARRAY[mydata.lng], mydata.ws2812_anim, 0, 0, 1);););
+  M_BOX(GP_LEFT, gpLabel(WS2812_RANDOM_SEC[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("ws2812_random_sec", mydata.ws2812_random_sec, 1, 255, 1, 0, GP_BLUE, "60px", 0);););
   GP.HR();
-  M_BOX(GP_LEFT, GP.LABEL(SETTING_ANIM_BY_MODE[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("anim_by_mode", mydata.anim_by_mode, GP_BLUE);););
-  M_BOX(GP_LEFT, GP.LABEL(SETTING_ANIM_TIME_MODE[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("anim_time_mode", WS2812_ANIM_ARRAY[mydata.lng], mydata.anim_time_mode, 0, 0, 1);););
-  M_BOX(GP_LEFT, GP.LABEL(SETTING_ANIM_DATA_MODE[mydata.lng]); M_BOX(GP_RIGHT, GP.SELECT("anim_data_mode", WS2812_ANIM_ARRAY[mydata.lng], mydata.anim_data_mode, 0, 0, 1);););
+  M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_BY_MODE[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("anim_by_mode", mydata.anim_by_mode, GP_BLUE);););
+  M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_TIME_MODE[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("anim_time_mode", WS2812_ANIM_ARRAY[mydata.lng], mydata.anim_time_mode, 0, 0, 1);););
+  M_BOX(GP_LEFT, gpLabel(SETTING_ANIM_DATA_MODE[mydata.lng]); M_BOX(GP_RIGHT, gpSelect("anim_data_mode", WS2812_ANIM_ARRAY[mydata.lng], mydata.anim_data_mode, 0, 0, 1);););
   GP.HR();
   GP.BLOCK_END();
 
     GP.BLOCK_THIN_BEGIN();
-    M_BOX(GP_CENTER, GP.LABEL("VEML7700"););
+    M_BOX(GP_CENTER, gpLabel("VEML7700"););
     GP.HR();
-    M_BOX(GP_LEFT, GP.LABEL("LUX:"); GP.LABEL(" ", "lux"); GP.BREAK(););
+    M_BOX(GP_LEFT, gpLabel("LUX:"); GP.LABEL(" ", "lux"); GP.BREAK(););
     GP.BLOCK_END();
 
       // Яркость подсветки WS2812: уровни по освещённости VEML7700, как у индикаторов
   if (sortLedLevels()) fd.updateNow();
   GP.BLOCK_THIN_BEGIN();
-  M_BOX(GP_CENTER, GP.LABEL(LED_TITLE[mydata.lng]););
+  M_BOX(GP_CENTER, gpLabel(LED_TITLE[mydata.lng]););
   GP.HR();
-  if (!veml_ok) { M_BOX(GP_LEFT, GP.LABEL(BRIGHT_NO_SENSOR[mydata.lng]);); }
-  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_NOW[mydata.lng]); GP.LABEL(" ", "llvl"); GP.LABEL("—"); GP.LABEL(" ", "lpct"); GP.LABEL("%"););
+  if (!veml_ok) { M_BOX(GP_LEFT, gpLabel(BRIGHT_NO_SENSOR[mydata.lng]);); }
+  M_BOX(GP_LEFT, gpLabel(BRIGHT_NOW[mydata.lng]); GP.LABEL(" ", "llvl"); gpLabel("—"); GP.LABEL(" ", "lpct"); gpLabel("%"););
   GP.HR();
-  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_AUTO[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("veml_enable", mydata.veml_enable, GP_BLUE);););
-  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_MANUAL[mydata.lng]); M_BOX(GP_RIGHT, GP.SLIDER("led_man", mydata.led_manual, 0, 100, 1, 0, GP_BLUE);););
+  M_BOX(GP_LEFT, gpLabel(BRIGHT_AUTO[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("veml_enable", mydata.veml_enable, GP_BLUE);););
+  M_BOX(GP_LEFT, gpLabel(BRIGHT_MANUAL[mydata.lng]); M_BOX(GP_RIGHT, gpSlider("led_man", mydata.led_manual, 0, 100, 1, 0, GP_BLUE);););
   GP.HR();
-  M_BOX(GP_CENTER, GP.LABEL(BRIGHT_LEVELS_LABEL[mydata.lng]););
+  M_BOX(GP_CENTER, gpLabel(BRIGHT_LEVELS_LABEL[mydata.lng]););
   levelRows("ll", "lp", "lrm", "l_add", mydata.led_lux, mydata.led_pct, mydata.led_levels);
-  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_HYST[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("l_hyst", mydata.led_hyst, 0, 50, 1, 0, GP_BLUE, "50px", 0);););
+  M_BOX(GP_LEFT, gpLabel(BRIGHT_HYST[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("l_hyst", mydata.led_hyst, 0, 50, 1, 0, GP_BLUE, "50px", 0);););
   GP.BLOCK_END();
   // Яркость индикаторов: уровни по освещённости VEML7700 (перенесено из прошивки NixieClock_IV13)
   if (sortBrightLevels()) fd.updateNow();  // порядок уровней по порогу перед выводом
   GP.BLOCK_THIN_BEGIN();
-  M_BOX(GP_CENTER, GP.LABEL(BRIGHT_TITLE[mydata.lng]););
+  M_BOX(GP_CENTER, gpLabel(BRIGHT_TITLE[mydata.lng]););
   GP.HR();
-  if (!veml_ok) { M_BOX(GP_LEFT, GP.LABEL(BRIGHT_NO_SENSOR[mydata.lng]);); }
-  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_NOW[mydata.lng]); GP.LABEL(" ", "blvl"); GP.LABEL("—"); GP.LABEL(" ", "bpct"); GP.LABEL("%"););
+  if (!veml_ok) { M_BOX(GP_LEFT, gpLabel(BRIGHT_NO_SENSOR[mydata.lng]);); }
+  M_BOX(GP_LEFT, gpLabel(BRIGHT_NOW[mydata.lng]); GP.LABEL(" ", "blvl"); gpLabel("—"); GP.LABEL(" ", "bpct"); gpLabel("%"););
   GP.HR();
-  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_AUTO[mydata.lng]); M_BOX(GP_RIGHT, GP.SWITCH("br_auto", mydata.bright_auto, GP_BLUE);););
-  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_MANUAL[mydata.lng]); M_BOX(GP_RIGHT, GP.SLIDER("br_man", mydata.bright_manual, 0, 100, 1, 0, GP_BLUE);););
+  M_BOX(GP_LEFT, gpLabel(BRIGHT_AUTO[mydata.lng]); M_BOX(GP_RIGHT, gpSwitch("br_auto", mydata.bright_auto, GP_BLUE);););
+  M_BOX(GP_LEFT, gpLabel(BRIGHT_MANUAL[mydata.lng]); M_BOX(GP_RIGHT, gpSlider("br_man", mydata.bright_manual, 0, 100, 1, 0, GP_BLUE);););
   GP.HR();
-  M_BOX(GP_CENTER, GP.LABEL(BRIGHT_LEVELS_LABEL[mydata.lng]););
+  M_BOX(GP_CENTER, gpLabel(BRIGHT_LEVELS_LABEL[mydata.lng]););
   levelRows("bl", "bp", "brm", "br_add", mydata.bright_lux, mydata.bright_pct, mydata.bright_levels);
-  M_BOX(GP_LEFT, GP.LABEL(BRIGHT_HYST[mydata.lng]); M_BOX(GP_RIGHT, GP.SPINNER("br_hyst", mydata.bright_hyst, 0, 50, 1, 0, GP_BLUE, "50px", 0);););
+  M_BOX(GP_LEFT, gpLabel(BRIGHT_HYST[mydata.lng]); M_BOX(GP_RIGHT, gpSpinner("br_hyst", mydata.bright_hyst, 0, 50, 1, 0, GP_BLUE, "50px", 0);););
   GP.BLOCK_END();
 
 
