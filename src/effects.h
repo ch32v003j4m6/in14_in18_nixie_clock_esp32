@@ -229,6 +229,9 @@ void flip_nixiebuffer()
   if (digits == 0) digits = 1;
   if (digits > 6) digits = 6;
   byte start = (6 - digits) / 2;
+#if !defined(IV_13) && !defined(IV_20)
+  if (digits == 1) start = 3;   // IN-14 / IN-18: одна цифра (например, -1 °C) — во второй лампе минут
+#endif
   for (int pos = start + digits - 1; pos >= start; pos--) {
     NixieBuffer[pos] = value % 10;
     value /= 10;
