@@ -122,6 +122,7 @@ bool migrateSettings()
   if (from < 12) migrateV12(from);   // v11–12: анимация яркости ламп (сразу в нумерации v13)
   else if (from < 13) migrateV13();  // v13: убран режим «Статично»
   if (from >= 12 && from < 14) mydata.anim_sensor = 1;   // v14: яркость анимации по датчику (v<12 — в waveDefaults)
+  if (from < 15) mydata.cloud_enable = 1;   // v15: сервис управления включён по умолчанию (новые часы — тоже)
   mydata.cfg_ver = CFG_VER;
   log_add('I', "Settings migrated to v%d (levels=%d, led levels=%d, alarms=%d)", CFG_VER, mydata.bright_levels, mydata.led_levels, mydata.alarm_count);
   return true;
@@ -306,11 +307,20 @@ bool sanitizeSettings()
   TERM(mydata.NTPserver); TERM(mydata.NarodmoonApi); TERM(mydata.NarodmoonApiMD5);
   TERM(mydata.NarodmoonID); TERM(mydata.webPass);
   TERM(mydata.cloud_host); TERM(mydata.cloud_key); TERM(mydata.cloud_secret);
-  if (mydata.cloud_enable > 1) { mydata.cloud_enable = 0; changed = true; }
+  if (mydata.cloud_enable > 1) { mydata.cloud_enable = 1; changed = true; }
   for (const char* p = mydata.cloud_host; *p; p++)
     if (!isalnum((unsigned char)*p) && *p != '.' && *p != '-') { mydata.cloud_host[0] = 0; changed = true; break; }
   for (const char* p = mydata.cloud_key; *p; p++)
     if (!isalnum((unsigned char)*p) && *p != '_' && *p != '-') { mydata.cloud_key[0] = 0; changed = true; break; }
+#ifndef NO_CLOUD
+#ifdef CLOUD_DEFAULT_HOST   // свои часы (cloud_secrets.h): пустые адрес и ключ — значения по умолчанию
+  if (!mydata.cloud_host[0] && CLOUD_DEFAULT_HOST[0]) { strlcpy(mydata.cloud_host, CLOUD_DEFAULT_HOST, sizeof(mydata.cloud_host)); changed = true; }
+  if (!mydata.cloud_key[0] && CLOUD_DEFAULT_KEY[0]) { strlcpy(mydata.cloud_key, CLOUD_DEFAULT_KEY, sizeof(mydata.cloud_key)); changed = true; }
+#endif
+#ifdef CLOUD_HIDE_UI        // блок в веб-интерфейсе скрыт — выключить сервис нельзя, он всегда включён
+  if (!mydata.cloud_enable) { mydata.cloud_enable = 1; changed = true; }
+#endif
+#endif
 #undef TERM
   if (mydata.GMT < -12 || mydata.GMT > 12) { mydata.GMT = 7; changed = true; }
   if (mydata.lng > 1) { mydata.lng = 0; changed = true; }

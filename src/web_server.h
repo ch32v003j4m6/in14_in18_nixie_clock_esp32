@@ -23,6 +23,11 @@ String sessionCookie() {
 }
 
 bool sessionValid() {
+#ifndef NO_CLOUD
+  // запрос пришёл через сервер управления (cloud.h: задача часов сама соединяется с 127.0.0.1) — владелец
+  // уже вошёл в панель сервера; из сети адрес 127.0.0.1 подставить нельзя
+  if (ui.server.client().remoteIP() == IPAddress(127, 0, 0, 1)) return true;
+#endif
   String t = sessionCookie();
   if (t.length() != 16) return false;
   uint32_t now = millis();

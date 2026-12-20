@@ -104,6 +104,7 @@ void action(GyverPortal& ui) {
     if (ui.clickStr("ct", mydata.owCity, sizeof(mydata.owCity))) owm_request = true;
     if (ui.clickStr("api_narod", mydata.NarodmoonApi, sizeof(mydata.NarodmoonApi))) narod_request = true;
     if (ui.clickStr("id_narod", mydata.NarodmoonID, sizeof(mydata.NarodmoonID))) narod_request = true;
+#ifndef CLOUD_HIDE_UI   // блок скрыт — менять настройки сервиса из веб-интерфейса нельзя
     // сервис управления (cloud.h): адрес — только буквы, цифры, точка и дефис; ключ — буквы, цифры, _ и -
     // (оба уходят в URL и JSON без экранирования)
     if (ui.click("cloud_en")) { mydata.cloud_enable = ui.getBool("cloud_en"); cloudRestart = true; }
@@ -115,6 +116,7 @@ void action(GyverPortal& ui) {
       cloudFilter(mydata.cloud_key, "_-");
       cloudRestart = true;
     }
+#endif
     if (ui.click("WiFi_List_Select")) {
       ui.copyInt("WiFi_List_Select", scan_list_idx);
       if (scan_list_idx < scan_count) strlcpy(mydata.ssid, scan_ssids[scan_list_idx].c_str(), sizeof(mydata.ssid));

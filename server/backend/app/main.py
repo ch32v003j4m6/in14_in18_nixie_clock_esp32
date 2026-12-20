@@ -405,36 +405,72 @@ async def clock_cmd(cid: str, req: CmdReq):
 
 
 # ---------- веб-интерфейс часов через сервер (свой порт, PROXY_PORT) ----------
-# Ссылки и запросы страниц часов — от корня (/GP_click, /info…), поэтому у прокси своё происхождение (порт):
-# /_clock/<id> запоминает выбранные часы в cookie, дальше все пути уходят им. Вход — тот же логин панели,
-# сами часы, как и дома, спрашивают свой пароль.
+# Ссылки и запросы страниц часов — от корня (/GP_click, /info…), поэтому у прокси своё происхождение (порт).
+# Вход без второго пароля: панель (владелец уже вошёл) выдаёт ссылку /_clock/<id>?t=<токен>, действующую
+# 60 с, прокси меняет её на cookie сеанса (подпись HMAC, 12 ч) — дальше все пути уходят этим часам.
+# Сами часы запросы с сервера пускают без своего пароля (web_server.h, адрес 127.0.0.1).
 proxy = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-PROXY_COOKIE = "nc_clock"
+PROXY_COOKIE = "nc_session"
+PROXY_KEY = hashlib.sha256(b"nixie-proxy:" + MQTT_ADMIN_PASSWORD.encode()).digest()
+PROXY_LINK_TTL = 60
+PROXY_SESSION_TTL = 12 * 3600
+
+
+def proxy_sign(kind: str, cid: str, exp: int) -> str:
+    sig = hmac.new(PROXY_KEY, f"{kind}:{cid}:{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{cid}.{exp}.{sig}"
+
+
+def proxy_check(kind: str, token: str) -> str | None:
+    """id часов из действующего токена, иначе None."""
+    try:
+        cid, exp, _ = token.split(".")
+        if not ID_RE.match(cid) or int(exp) < time.time():
+            return None
+    except ValueError:
+        return None
+    return cid if hmac.compare_digest(token, proxy_sign(kind, cid, int(exp))) else None
+
+
+@app.post("/api/v1/clocks/{cid}/weblink", dependencies=[Depends(admin)])
+async def web_link(cid: str):
+    """Ссылка на веб-интерфейс часов на 60 с (путь на порту прокси)."""
+    if not get_clock(cid):
+        raise HTTPException(404)
+    return {"path": "/_clock/" + cid + "?t=" + proxy_sign("link", cid, int(time.time()) + PROXY_LINK_TTL)}
 PASS_HEADERS = {"content-type", "set-cookie", "location", "cache-control", "content-encoding", "content-disposition"}
 
 
-@proxy.get("/_clock/{cid}", dependencies=[Depends(admin)])
-async def proxy_select(cid: str):
-    if not ID_RE.match(cid) or not get_clock(cid):
+NO_SESSION = "Ссылка устарела или сеанс закончился: откройте часы из панели (кнопка «Веб-интерфейс часов»)."
+
+
+@proxy.get("/_clock/{cid}")
+async def proxy_select(cid: str, request: Request, t: str = ""):
+    if proxy_check("link", t) != cid:
+        await asyncio.sleep(1)   # замедлить перебор
+        return HTMLResponse(NO_SESSION, 403)
+    if not get_clock(cid):
         raise HTTPException(404, "no such clock")
+    log.info("web UI of %s opened from %s", cid, request.client.host)
     r = RedirectResponse("/", 303)
-    r.set_cookie(PROXY_COOKIE, cid, httponly=True, secure=True, samesite="lax")
+    r.set_cookie(PROXY_COOKIE, proxy_sign("session", cid, int(time.time()) + PROXY_SESSION_TTL),
+                 max_age=PROXY_SESSION_TTL, httponly=True, secure=True, samesite="lax")
     return r
 
 
-@proxy.api_route("/{path:path}", methods=["GET", "POST"], dependencies=[Depends(admin)])
+@proxy.api_route("/{path:path}", methods=["GET", "POST"])
 async def proxy_pass(path: str, request: Request):
-    cid = request.cookies.get(PROXY_COOKIE, "")
-    row = get_clock(cid) if ID_RE.match(cid) else None
+    cid = proxy_check("session", request.cookies.get(PROXY_COOKIE, ""))
+    row = get_clock(cid) if cid else None
     if not row:
-        return HTMLResponse("Часы не выбраны: откройте их из панели (кнопка «Веб-интерфейс»).", 400)
+        return HTMLResponse(NO_SESSION, 403)
     if not row["online"]:
         return HTMLResponse("Часы не в сети.", 503)
     body = await request.body()
     if len(body) > 1200:
         return HTMLResponse("Слишком большой запрос: через сервер нельзя загружать файлы и прошивку.", 413)
     url = "/" + path + (("?" + request.url.query) if request.url.query else "")
-    cookie = "; ".join(f"{k}={v}" for k, v in request.cookies.items() if k != PROXY_COOKIE)
+    cookie = "; ".join(f"{k}={v}" for k, v in request.cookies.items() if k not in (PROXY_COOKIE, "nc_clock"))
     try:
         raw = await broker.web_request(cid, request.method, url, cookie,
                                        request.headers.get("content-type", ""), body.decode("utf-8", "replace"))

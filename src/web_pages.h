@@ -15,7 +15,10 @@ GP.THEME(GP_DARK);
   GP.TITLE(DEVICE_NAME[mydata.lng]);
   GP.PAGE_TITLE(PAGE_TITLE[mydata.lng]);
   GP.HR();
-  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct,altst,bztst,cldst"
+  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct,altst,bztst"
+#if !defined(NO_CLOUD) && !defined(CLOUD_HIDE_UI)
+            ",cldst"
+#endif
 #ifdef CATHODE_CLEAN
             ",cctst"
 #endif
@@ -64,8 +67,8 @@ GP.BLOCK_END();
 GP.BLOCK_END();
   GP.FORM_END();
 
-#ifndef NO_CLOUD
-  // сервис управления (cloud.h): часы сами подключаются к серверу владельца
+#if !defined(NO_CLOUD) && !defined(CLOUD_HIDE_UI)
+  // сервис управления (cloud.h): часы сами подключаются к серверу владельца (CLOUD_HIDE_UI в hw_config.h — скрыть)
   GP.FORM_BEGIN("/setting");
   GP.BLOCK_THIN_BEGIN();
   M_BOX(GP_CENTER, gpLabel(CLOUD_NAME[mydata.lng]););

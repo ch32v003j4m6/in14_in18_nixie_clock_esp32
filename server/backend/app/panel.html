@@ -207,7 +207,15 @@ async function cmd(name, values) {
 }
 
 const ACTIONS = [
-  ['web', 'Веб-интерфейс часов', null, () => { window.open('https://' + location.hostname + ':18445/_clock/' + cur, '_blank', 'noopener'); }, 'primary'],
+  ['web', 'Веб-интерфейс часов', null, async () => {
+    // окно открыть сразу (иначе после await браузер сочтёт его всплывающим), адрес — после получения ссылки
+    const w = window.open('', '_blank');
+    const r = await fetch('/api/v1/clocks/' + cur + '/weblink', { method: 'POST' });
+    if (!r.ok) { if (w) w.close(); msg('Ошибка: ' + r.status); return; }
+    const { path } = await r.json();
+    const url = 'https://' + location.hostname + ':18445' + path;
+    if (w) { w.opener = null; w.location = url; } else location.href = url;
+  }, 'primary'],
   ['log', 'Журнал', null, async () => { const j = await cmd('log'); if (j) { showLog(j.log); msg('Журнал получен', true); } }],
   ['ntp', 'Синхронизировать время', null, async () => { if (await cmd('ntp')) msg('Синхронизация запущена', true); }],
   ['weather', 'Обновить погоду', null, async () => { if (await cmd('weather')) msg('Запрос погоды отправлен', true); }],
