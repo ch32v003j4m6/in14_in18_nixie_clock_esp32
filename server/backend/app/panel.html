@@ -19,6 +19,7 @@
   .muted { color: #9aa0a6; }
   input.name { background: transparent; border: 1px solid transparent; color: inherit; font: inherit; padding: 2px 4px; width: 150px; }
   input.name:hover, input.name:focus { border-color: #3a3f47; outline: none; }
+  #shareUrl { background: #15181c; color: inherit; border: 1px solid #3a3f47; border-radius: 4px; padding: 5px 8px; font: 13px monospace; width: 420px; max-width: 100%; }
   button { background: #2a2e35; color: #e6e6e6; border: 0; padding: 6px 12px; border-radius: 4px; cursor: pointer; font: inherit; font-size: 14px; }
   button:hover:not(:disabled) { background: #3a3f47; }
   button:disabled { opacity: .45; cursor: default; }
@@ -61,6 +62,8 @@
   <section id="detail" hidden>
     <div class="bar"><button id="back">← Все часы</button><h2 id="dTitle"></h2><span id="dState" class="muted"></span></div>
     <div class="bar" id="actions"></div>
+    <div class="bar" id="shareBar"><span>Ссылка на веб-интерфейс:</span><input id="shareUrl" readonly><button id="shareCopy">Копировать</button><button id="shareNew">Новая ссылка</button></div>
+    <div class="muted" style="font-size:13px;margin-top:-8px">Постоянная ссылка этих часов. Кто её откроет — получит полный доступ к веб-интерфейсу часов без пароля. «Новая ссылка» отключает старую.</div>
     <div id="msg"></div>
     <div id="offNote" class="note" hidden>Часы не в сети: показаны последние полученные настройки, изменить их сейчас нельзя.</div>
     <div id="noSettings" class="note" hidden>Часы ещё не прислали настройки — нужна прошивка с этапом 2 сервиса управления.</div>
@@ -227,9 +230,11 @@ const ACTIONS = [
     if (confirm('Перезагрузить часы?') && await cmd('reboot')) msg('Часы перезагружаются — снова в сети примерно через 30 с', true); }, 'danger'],
 ];
 
+const shareUrl = c => c.web_token ? 'https://' + location.hostname + ':18445/c/' + c.web_token : '';
 function renderDetailHead() {
   const c = clock();
   if (!c) { closeDetail(); return; }
+  if ($('shareUrl').value !== shareUrl(c)) $('shareUrl').value = shareUrl(c);
   $('dTitle').textContent = (c.name || 'Без названия') + ' — ' + (c.model || '') + ' (' + c.id + ')';
   $('dState').innerHTML = '<span class="dot ' + (c.online ? 'on' : 'off') + '"></span>' + (c.online ? 'в сети' : 'не в сети, последний сеанс ' + ago(nowTs, c.last_seen)) +
     (c.settings_at ? ' · настройки получены ' + ago(nowTs, c.settings_at) : '');
@@ -255,6 +260,22 @@ function openDetail(id) {
   renderForm(); renderDetailHead();
   if (location.hash !== '#' + id) history.pushState(null, '', '#' + id);
 }
+
+$('shareUrl').onfocus = e => e.target.select();
+$('shareCopy').onclick = async () => {
+  const v = $('shareUrl').value;
+  if (!v) return;
+  try { await navigator.clipboard.writeText(v); } catch (e) { $('shareUrl').select(); document.execCommand('copy'); }
+  msg('Ссылка скопирована', true);
+};
+$('shareNew').onclick = async () => {
+  if (!confirm('Создать новую ссылку? Старая перестанет работать, открытые по ней страницы потребуют новую ссылку.')) return;
+  const r = await fetch('/api/v1/clocks/' + cur + '/webtoken', { method: 'POST' });
+  if (!r.ok) { msg('Ошибка: ' + r.status); return; }
+  const { web_token } = await r.json();
+  const c = clock(); if (c) c.web_token = web_token;
+  renderDetailHead(); msg('Новая ссылка создана, старая отключена', true);
+};
 
 function closeDetail() {
   cur = null; $('detail').hidden = true; $('list').hidden = false;

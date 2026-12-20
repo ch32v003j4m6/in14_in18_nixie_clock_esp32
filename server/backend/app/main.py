@@ -10,6 +10,7 @@
      часы пропали), clock/<id>/telemetry — JSON раз в минуту, clock/<id>/settings — настройки (сохраняемое).
   3. Команды: clock/<id>/cmd {id, cmd, values}; ответ — clock/<id>/resp {id, ok, err}, журнал — clock/<id>/log.
   4. Веб-интерфейс часов через сервер (proxy, свой порт): запрос — clock/<id>/webreq, ответ частями — clock/<id>/web.
+     У каждых часов постоянная ссылка https://<сервер>:<PROXY_PORT>/c/<web_token> — её можно передавать.
 Панель: https://<сервер>:18443/ (логин admin, пароль ADMIN_PASSWORD).
 """
 import asyncio
@@ -19,6 +20,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import time
 import uuid
@@ -56,11 +58,21 @@ db.execute("""CREATE TABLE IF NOT EXISTS clocks (
   model TEXT, fw TEXT, name TEXT DEFAULT '',
   created INTEGER, last_seen INTEGER, online INTEGER DEFAULT 0,
   public_ip TEXT, telemetry TEXT)""")
-for col in ("settings TEXT", "settings_at INTEGER"):   # этап 2
+for col in ("settings TEXT", "settings_at INTEGER",   # этап 2
+            "web_token TEXT"):                         # постоянная ссылка на веб-интерфейс часов
     try:
         db.execute("ALTER TABLE clocks ADD COLUMN " + col)
     except sqlite3.OperationalError:
         pass
+
+
+def new_web_token() -> str:
+    return secrets.token_urlsafe(12)   # 16 символов, 96 бит
+
+
+db.execute("CREATE UNIQUE INDEX IF NOT EXISTS clocks_web_token ON clocks (web_token)")
+for (cid,) in db.execute("SELECT id FROM clocks WHERE web_token IS NULL OR web_token = ''").fetchall():
+    db.execute("UPDATE clocks SET web_token = ? WHERE id = ?", (new_web_token(), cid))
 db.commit()
 
 COMMANDS = {"get", "set", "log", "reboot", "ntp", "weather", "clean", "clean_stop", "anim_defaults"}
@@ -320,8 +332,8 @@ async def register(req: RegisterReq, request: Request):
         db.execute("UPDATE clocks SET model = ?, fw = ?, public_ip = ?, last_seen = ? WHERE id = ?",
                    (req.model, req.fw, ip, now, req.id))
     else:
-        db.execute("INSERT INTO clocks (id, secret_hash, model, fw, created, last_seen, public_ip) "
-                   "VALUES (?, ?, ?, ?, ?, ?, ?)", (req.id, h, req.model, req.fw, now, now, ip))
+        db.execute("INSERT INTO clocks (id, secret_hash, model, fw, created, last_seen, public_ip, web_token) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (req.id, h, req.model, req.fw, now, now, ip, new_web_token()))
         log.info("new clock %s (%s %s) from %s", req.id, req.model, req.fw, ip)
     db.commit()
     return {"ok": True, "mqtt_port": 8883}
@@ -408,28 +420,55 @@ async def clock_cmd(cid: str, req: CmdReq):
 # Ссылки и запросы страниц часов — от корня (/GP_click, /info…), поэтому у прокси своё происхождение (порт).
 # Вход без второго пароля: панель (владелец уже вошёл) выдаёт ссылку /_clock/<id>?t=<токен>, действующую
 # 60 с, прокси меняет её на cookie сеанса (подпись HMAC, 12 ч) — дальше все пути уходят этим часам.
+# Постоянная ссылка /c/<web_token> (своя у каждых часов, хранится в базе) — её можно передать другому
+# человеку: открывает веб-интерфейс часов без пароля. Страницы часов идут под /c/<web_token>/… (в адресной
+# строке остаётся полная ссылка); запросы скриптов страниц от корня относятся к часам по Referer, без него — по
+# cookie сеанса (30 дней). «Новая ссылка» в панели меняет
+# web_token: старая ссылка и все открытые сеансы этих часов (подпись сеанса включает web_token) перестают действовать.
 # Сами часы запросы с сервера пускают без своего пароля (web_server.h, адрес 127.0.0.1).
 proxy = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 PROXY_COOKIE = "nc_session"
 PROXY_KEY = hashlib.sha256(b"nixie-proxy:" + MQTT_ADMIN_PASSWORD.encode()).digest()
 PROXY_LINK_TTL = 60
 PROXY_SESSION_TTL = 12 * 3600
+PROXY_SHARE_TTL = 30 * 24 * 3600
+WEB_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16}$")
 
 
-def proxy_sign(kind: str, cid: str, exp: int) -> str:
-    sig = hmac.new(PROXY_KEY, f"{kind}:{cid}:{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+def proxy_sign(kind: str, cid: str, exp: int, gen: str = "") -> str:
+    sig = hmac.new(PROXY_KEY, f"{kind}:{cid}:{exp}:{gen}".encode(), hashlib.sha256).hexdigest()[:32]
     return f"{cid}.{exp}.{sig}"
 
 
-def proxy_check(kind: str, token: str) -> str | None:
-    """id часов из действующего токена, иначе None."""
+def proxy_check(kind: str, token: str, gen_of=lambda cid: "") -> str | None:
+    """id часов из действующего токена, иначе None; gen_of(cid) — то, что входило в подпись (web_token)."""
     try:
         cid, exp, _ = token.split(".")
         if not ID_RE.match(cid) or int(exp) < time.time():
             return None
     except ValueError:
         return None
-    return cid if hmac.compare_digest(token, proxy_sign(kind, cid, int(exp))) else None
+    gen = gen_of(cid)
+    if gen is None:
+        return None
+    return cid if hmac.compare_digest(token, proxy_sign(kind, cid, int(exp), gen)) else None
+
+
+def clock_gen(cid: str) -> str | None:
+    row = get_clock(cid)
+    return (row["web_token"] or "") if row else None
+
+
+def set_session_cookie(r: Response, row, ttl: int):
+    r.set_cookie(PROXY_COOKIE, proxy_sign("session", row["id"], int(time.time()) + ttl, row["web_token"] or ""),
+                 max_age=ttl, httponly=True, secure=True, samesite="lax")
+
+
+def proxy_session(row, ttl: int) -> Response:
+    """Cookie сеанса этих часов и переход на их главную страницу под постоянной ссылкой (/c/<код>/)."""
+    r = RedirectResponse(f"/c/{row['web_token']}/" if row["web_token"] else "/", 303)
+    set_session_cookie(r, row, ttl)
+    return r
 
 
 @app.post("/api/v1/clocks/{cid}/weblink", dependencies=[Depends(admin)])
@@ -438,10 +477,23 @@ async def web_link(cid: str):
     if not get_clock(cid):
         raise HTTPException(404)
     return {"path": "/_clock/" + cid + "?t=" + proxy_sign("link", cid, int(time.time()) + PROXY_LINK_TTL)}
+
+
+@app.post("/api/v1/clocks/{cid}/webtoken", dependencies=[Depends(admin)])
+async def new_web_link(cid: str):
+    """Новая постоянная ссылка: старая и открытые по ней сеансы перестают действовать."""
+    if not get_clock(cid):
+        raise HTTPException(404)
+    token = new_web_token()
+    db.execute("UPDATE clocks SET web_token = ? WHERE id = ?", (token, cid))
+    db.commit()
+    log.info("clock %s: new web link", cid)
+    return {"web_token": token}
 PASS_HEADERS = {"content-type", "set-cookie", "location", "cache-control", "content-encoding", "content-disposition"}
 
 
-NO_SESSION = "Ссылка устарела или сеанс закончился: откройте часы из панели (кнопка «Веб-интерфейс часов»)."
+NO_SESSION = "Ссылка устарела или сеанс закончился: откройте часы по их ссылке или из панели (кнопка «Веб-интерфейс часов»)."
+BAD_SHARE = "Ссылка недействительна: её заменили на новую или часы удалены из сервиса."
 
 
 @proxy.get("/_clock/{cid}")
@@ -452,18 +504,71 @@ async def proxy_select(cid: str, request: Request, t: str = ""):
     if not get_clock(cid):
         raise HTTPException(404, "no such clock")
     log.info("web UI of %s opened from %s", cid, request.client.host)
-    r = RedirectResponse("/", 303)
-    r.set_cookie(PROXY_COOKIE, proxy_sign("session", cid, int(time.time()) + PROXY_SESSION_TTL),
-                 max_age=PROXY_SESSION_TTL, httponly=True, secure=True, samesite="lax")
-    return r
+    return proxy_session(get_clock(cid), PROXY_SESSION_TTL)
+
+
+def share_row(token: str):
+    """Часы по коду постоянной ссылки, иначе None."""
+    if not WEB_TOKEN_RE.match(token or ""):
+        return None
+    return db.execute("SELECT * FROM clocks WHERE web_token = ?", (token,)).fetchone()
+
+
+# Адрес страницы, с которой пришёл запрос: /c/<код>/... — запросы скриптов страницы (/GP_update, /GP_click…)
+# идут от корня, по нему видно, к каким часам они относятся (даже если в браузере открыто несколько часов).
+REFERER_RE = re.compile(r"^https?://[^/]+/c/([A-Za-z0-9_-]{16})(?:[/?#]|$)")
+
+
+def is_navigation(request: Request) -> bool:
+    """Переход страницы в браузере (ссылка, адресная строка), а не запрос скрипта."""
+    dest = request.headers.get("sec-fetch-dest")
+    if dest:
+        return dest == "document"
+    return "text/html" in request.headers.get("accept", "")
+
+
+@proxy.get("/c/{token}")
+async def proxy_share(token: str, request: Request):
+    row = share_row(token)
+    if not row:
+        await asyncio.sleep(1)   # замедлить перебор
+        return HTMLResponse(BAD_SHARE, 403)
+    log.info("web UI of %s opened by its link from %s", row["id"], request.client.host)
+    return proxy_session(row, PROXY_SHARE_TTL)
+
+
+@proxy.api_route("/c/{token}/{path:path}", methods=["GET", "POST"])
+async def proxy_share_pass(token: str, path: str, request: Request):
+    """Страницы часов под их постоянной ссылкой: в адресной строке остаётся /c/<код>/…"""
+    row = share_row(token)
+    if not row:
+        await asyncio.sleep(1)
+        return HTMLResponse(BAD_SHARE, 403)
+    resp = await forward(row, path, request)
+    if not proxy_check("session", request.cookies.get(PROXY_COOKIE, ""), clock_gen):
+        set_session_cookie(resp, row, PROXY_SHARE_TTL)   # запасной путь для запросов без Referer
+    return resp
 
 
 @proxy.api_route("/{path:path}", methods=["GET", "POST"])
 async def proxy_pass(path: str, request: Request):
-    cid = proxy_check("session", request.cookies.get(PROXY_COOKIE, ""))
-    row = get_clock(cid) if cid else None
+    m = REFERER_RE.match(request.headers.get("referer", ""))
+    row = share_row(m.group(1)) if m else None
+    if not row:
+        cid = proxy_check("session", request.cookies.get(PROXY_COOKIE, ""), clock_gen)
+        row = get_clock(cid) if cid else None
     if not row:
         return HTMLResponse(NO_SESSION, 403)
+    if request.method == "GET" and row["web_token"] and is_navigation(request):
+        # переход по ссылке страницы (/info, /settings…) — на тот же путь под постоянной ссылкой часов
+        q = ("?" + request.url.query) if request.url.query else ""
+        return RedirectResponse(f"/c/{row['web_token']}/{path}{q}", 303)
+    return await forward(row, path, request)
+
+
+async def forward(row, path: str, request: Request) -> Response:
+    """Запрос — часам через брокер, их ответ — браузеру."""
+    cid = row["id"]
     if not row["online"]:
         return HTMLResponse("Часы не в сети.", 503)
     body = await request.body()
@@ -490,6 +595,8 @@ async def proxy_pass(path: str, request: Request):
             continue
         if k == "location":
             v = re.sub(r"^https?://[^/]+", "", v) or "/"
+            if v.startswith("/") and not v.startswith("/c/") and row["web_token"]:
+                v = f"/c/{row['web_token']}{v}"
         if k == "set-cookie":
             resp.raw_headers.append((b"set-cookie", v.encode("latin-1")))
         else:
