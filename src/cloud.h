@@ -62,6 +62,17 @@ static TaskHandle_t cloudWebTask = NULL;
 static char cloudTopicWebReq[32], cloudTopicWeb[32];
 static volatile bool cloudCmdPending = false;
 
+// ---------- прошивка с сервера ----------
+// Панель загружает файл на сервер, сервер проверяет по этому маркеру, что прошивка для этой модели,
+// и присылает команду ota с одноразовым кодом файла, размером и MD5. Часы на время скачивания закрывают
+// соединение MQTT: двум TLS-сеансам сразу памяти не хватает (net_services.h)
+extern const char cloudFwMark[];
+const char cloudFwMark[] = "NIXIE_FW_MODEL=" FW_MODEL ";";
+static char cloudOtaToken[48] = "";
+static char cloudOtaMd5[33] = "";
+static uint32_t cloudOtaSize = 0, cloudOtaAt = 0;
+static char cloudOtaStatus[72] = "";   // ошибка последней прошивки с сервера — в телеметрию
+
 // ---------- удалённые настройки ----------
 // Только то, что можно менять без риска потерять связь: Wi-Fi, пароли, ключи сервисов и адрес сервера
 // сюда не входят. Пределы — те же, что в веб-интерфейсе (web_actions.h).
@@ -374,14 +385,15 @@ static int cloudRegister()
 
 static void cloudTelemetry()
 {
-  char b[360];
+  char b[460];
   int n = snprintf(b, sizeof(b),
     "{\"fw\":\"%s\",\"model\":\"%s\",\"up\":%lu,\"rssi\":%d,\"heap\":%u,\"heap_min\":%u,"
-    "\"ip\":\"%s\",\"lux\":%d,\"synced\":%d,\"eff\":%d,\"anim\":%d,\"wn\":%lu,\"wl\":%lu,\"wr\":%u}",
+    "\"ip\":\"%s\",\"lux\":%d,\"synced\":%d,\"eff\":%d,\"anim\":%d,\"wn\":%lu,\"wl\":%lu,\"wr\":%u,\"ota\":\"%s\"}",
     FW_VERSION, FW_MODEL, (unsigned long)(esp_timer_get_time() / 1000000ULL), (int)WiFi.RSSI(),
     (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), WiFi.localIP().toString().c_str(),
     veml_ok ? (int)vemllux : -1, time_synced ? 1 : 0, (int)mydata.anim_change, (int)mydata.anim_mode,
-    (unsigned long)wifiOutages, (unsigned long)wifiLastOutageS, (unsigned)wifiLastReason);   // обрывы Wi-Fi (wifi_conn.h)
+    (unsigned long)wifiOutages, (unsigned long)wifiLastOutageS, (unsigned)wifiLastReason,   // обрывы Wi-Fi (wifi_conn.h)
+    cloudOtaStatus);
   if (n > 0 && n < (int)sizeof(b)) esp_mqtt_client_publish(cloudMqtt, cloudTopicTele, b, n, 0, 0);
 }
 
@@ -499,6 +511,105 @@ static void cloudSendLog(const char* reqId)
   esp_mqtt_client_publish(cloudMqtt, cloudTopicLog, o.c_str(), o.length(), 1, 0);
 }
 
+static bool cloudTokenOk(const char* s)
+{
+  size_t n = strlen(s);
+  if (n < 16 || n >= sizeof(cloudOtaToken)) return false;
+  for (; *s; s++) if (!isalnum((unsigned char)*s) && *s != '-' && *s != '_') return false;
+  return true;
+}
+
+static void cloudCmdOta(const char* reqId, JSONVar& m)
+{
+  if (!m.hasOwnProperty("values")) { cloudReply(reqId, "values required"); return; }
+  JSONVar v = m["values"];
+  if (JSON.typeof(v) != "object" || !v.hasOwnProperty("token") || !v.hasOwnProperty("size") || !v.hasOwnProperty("md5") ||
+      JSON.typeof(v["token"]) != "string" || JSON.typeof(v["size"]) != "number" || JSON.typeof(v["md5"]) != "string") {
+    cloudReply(reqId, "bad ota values");
+    return;
+  }
+  const char* tok = (const char*)v["token"];
+  const char* md5 = (const char*)v["md5"];
+  double size = (double)v["size"];
+  const esp_partition_t* part = esp_ota_get_next_update_partition(NULL);
+  bool md5ok = strlen(md5) == 32;
+  for (const char* p = md5; *p && md5ok; p++) md5ok = isxdigit((unsigned char)*p);
+  if (!cloudTokenOk(tok) || !md5ok) { cloudReply(reqId, "bad ota values"); return; }
+  if (!part || size < 65536 || size > part->size) { cloudReply(reqId, "firmware does not fit"); return; }
+  if (cloudOtaAt) { cloudReply(reqId, "busy"); return; }
+  strlcpy(cloudOtaToken, tok, sizeof(cloudOtaToken));
+  strlcpy(cloudOtaMd5, md5, sizeof(cloudOtaMd5));
+  cloudOtaSize = (uint32_t)size;
+  cloudOtaStatus[0] = 0;
+  cloudOtaAt = millis() | 1;   // скачивание — из cloudService, когда ответ уйдёт
+  cloudReply(reqId, NULL);
+}
+
+// Скачать прошивку с сервера и записать (networkTask). Успех — перезагрузка, ошибка — снова MQTT
+static void cloudOtaRun()
+{
+  cloudOtaAt = 0;
+  log_add('I', "Cloud OTA: downloading %lu bytes (%s)", (unsigned long)cloudOtaSize, cloudFwMark);
+  if (settingsDirty) settingsWriteNow();
+  esp_mqtt_client_publish(cloudMqtt, cloudTopicStatus, "offline", 7, 1, 1);
+  delay(300);
+  cloudStop();   // освободить память TLS-сеанса MQTT
+  delay(200);
+  char url[160];
+  snprintf(url, sizeof(url), "https://%s:%d/api/v1/fw/%s", mydata.cloud_host, CLOUD_API_PORT, cloudOtaToken);
+  const char* err = NULL;
+  static char errBuf[48];
+  WiFiClientSecure tls;
+  tls.setCACert(CLOUD_CA_PEM);
+  tls.setTimeout(15);
+  HTTPClient http;
+  http.setTimeout(15000);
+  http.begin(tls, url);
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    snprintf(errBuf, sizeof(errBuf), "download HTTP %d", code);
+    err = errBuf;
+  } else if (http.getSize() != (int)cloudOtaSize) {
+    err = "size mismatch";
+  } else if (!Update.begin(cloudOtaSize, U_FLASH)) {
+    err = Update.errorString();
+  } else {
+    Update.setMD5(cloudOtaMd5);   // Update.end проверит
+    WiFiClient* s = http.getStreamPtr();
+    uint8_t* buf = (uint8_t*)malloc(4096);
+    uint32_t done = 0, last = millis();
+    byte step = 0;
+    if (!buf) err = "no memory";
+    // читать с ожиданием (readBytes ждёт до тайм-аута клиента), не по available()/connected(): сервер отдаёт
+    // файл и закрывает соединение, а хвост ещё лежит в буферах — connected() уже false, available() между
+    // записями TLS — 0, и скачивание обрывалось на ~80 %
+    while (!err && done < cloudOtaSize && millis() - last < 20000) {
+      size_t want = min<size_t>(4096, cloudOtaSize - done);
+      int n = s->readBytes(buf, want);
+      if (n <= 0) continue;
+      if (Update.write(buf, n) != (size_t)n) { err = Update.errorString(); break; }
+      done += n;
+      last = millis();
+      byte pct = (uint64_t)done * 100 / cloudOtaSize;
+      if (pct >= (step + 1) * 25 && pct < 100) { step = pct / 25; log_add('I', "Cloud OTA: %u%%", (unsigned)pct); }
+    }
+    free(buf);
+    if (!err && done != cloudOtaSize) err = "download interrupted";
+    if (!err && !Update.end()) err = Update.errorString();   // в том числе неверный MD5
+    if (err) Update.abort();
+  }
+  http.end();
+  if (!err) {
+    log_add('I', "Cloud OTA: done, restarting");
+    delay(300);
+    ESP.restart();
+  }
+  snprintf(cloudOtaStatus, sizeof(cloudOtaStatus), "error: %s", err);
+  for (char* p = cloudOtaStatus; *p; p++) if (*p == '"' || *p == '\\' || (unsigned char)*p < 32) *p = ' ';
+  log_add('W', "Cloud OTA: %s", cloudOtaStatus);
+  cloudSendNow = true;   // MQTT поднимет cloudService (cloudMqtt = NULL), телеметрия сообщит об ошибке
+}
+
 static void cloudRunCommand()
 {
   JSONVar m = JSON.parse(cloudCmdBuf);
@@ -518,6 +629,7 @@ static void cloudRunCommand()
   else if (cmd == "reboot") { cloudReply(reqId, NULL); cloudRebootAt = millis() | 1; }
   else if (cmd == "ntp") { ntp_request = true; cloudReply(reqId, NULL); }
   else if (cmd == "weather") { owm_request = true; cloudReply(reqId, NULL); }
+  else if (cmd == "ota") cloudCmdOta(reqId, m);
 #ifdef CATHODE_CLEAN
   else if (cmd == "clean") { clean_cmd = 1; cloudReply(reqId, NULL); }
   else if (cmd == "clean_stop") { clean_cmd = 2; cloudReply(reqId, NULL); }
@@ -590,6 +702,7 @@ void cloudService(bool online)
     ESP.restart();
   }
   if (cloudConnected && cloudCmdPending) cloudRunCommand();
+  if (cloudOtaAt && millis() - cloudOtaAt > 1000) { cloudOtaRun(); return; }
   if (cloudConnected && cloudSettingsDirty && millis() - settingsDirtyAt > 1000) {
     cloudSettingsDirty = false;
     cloudPublishSettings();

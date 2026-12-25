@@ -64,6 +64,7 @@
     <div class="bar" id="actions"></div>
     <div class="bar" id="shareBar"><span>Ссылка на веб-интерфейс:</span><input id="shareUrl" readonly><button id="shareCopy">Копировать</button><button id="shareNew">Новая ссылка</button></div>
     <div class="muted" style="font-size:13px;margin-top:-8px">Постоянная ссылка этих часов. Кто её откроет — получит полный доступ к веб-интерфейсу часов без пароля. «Новая ссылка» отключает старую.</div>
+    <div class="bar" id="fwBar"><span>Прошивка:</span><input type="file" id="fwFile" accept=".bin"><button id="fwGo">Прошить</button><span id="fwInfo" class="muted"></span></div>
     <div id="msg"></div>
     <div id="offNote" class="note" hidden>Часы не в сети: показаны последние полученные настройки, изменить их сейчас нельзя.</div>
     <div id="noSettings" class="note" hidden>Часы ещё не прислали настройки — нужна прошивка с этапом 2 сервиса управления.</div>
@@ -240,6 +241,9 @@ function renderDetailHead() {
     (c.settings_at ? ' · настройки получены ' + ago(nowTs, c.settings_at) : '') +
     ((c.telemetry || {}).wn ? ' · обрывов Wi-Fi с загрузки: ' + c.telemetry.wn + ', последний ' + (dur(c.telemetry.wl) || c.telemetry.wl + ' с') : '');
   $('actions').querySelectorAll('button').forEach(b => b.disabled = !c.online || busy);
+  $('fwGo').disabled = !c.online || busy;
+  $('fwInfo').textContent = c.fw ? 'сейчас: ' + c.fw : '';
+  otaCheck();
   $('offNote').hidden = !!c.online;
   $('noSettings').hidden = !!c.settings;
   const n = Object.keys(edits).length;
@@ -372,6 +376,36 @@ document.addEventListener('click', async e => {
   if (tr) openDetail(tr.dataset.open);
 });
 load().then(() => { const id = location.hash.slice(1); if (id && clocks.some(c => c.id === id)) openDetail(id); });
+// ---------- прошивка с сервера ----------
+// Файл уходит на сервер (он проверяет модель), часы скачивают его сами и перезагружаются; дальше ждём,
+// когда часы вернутся с другой версией (fw) или сообщат ошибку (telemetry.ota)
+let otaWatch = null;
+$('fwGo').onclick = async () => {
+  const c = clock(), f = $('fwFile').files[0];
+  if (!f) { msg('Выберите файл прошивки firmware.bin'); return; }
+  if (!confirm('Прошить «' + (c.name || c.model) + '» файлом ' + f.name + ' (' + Math.round(f.size / 1024) + ' КБ)?')) return;
+  busy = true; renderDetailHead(); msg('Файл загружается на сервер…', true);
+  try {
+    const r = await fetch('/api/v1/clocks/' + cur + '/firmware', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg('Ошибка: ' + (ERRS[j.detail] || j.detail || r.status)); return; }
+    if (!j.ok) { msg('Часы отказали: ' + (ERRS[j.err] || j.err)); return; }
+    otaWatch = { id: cur, fw: c.fw, started: Date.now(), until: Date.now() + 240000 };
+    msg('Часы скачивают прошивку и перезагрузятся — около минуты', true);
+    setTimeout(load, 15000);
+  } catch (e) { msg('Ошибка сети: ' + e); }
+  finally { busy = false; renderDetailHead(); }
+};
+function otaCheck() {
+  if (!otaWatch || otaWatch.id !== cur) return;
+  const c = clock(); if (!c) return;
+  const err = (c.telemetry || {}).ota;
+  // успех — другая версия или перезагрузка после команды (та же версия: время работы меньше, чем прошло)
+  const up = (c.telemetry || {}).up, rebooted = up !== undefined && up < (Date.now() - otaWatch.started) / 1000 - 5;
+  if (c.online && !err && ((c.fw && c.fw !== otaWatch.fw) || rebooted)) { msg('Прошито: версия ' + c.fw, true); otaWatch = null; }
+  else if (c.online && err) { msg('Прошивка не удалась: ' + err.replace(/^error: /, '') + ' — часы работают на прежней версии'); otaWatch = null; }
+  else if (Date.now() > otaWatch.until) { msg('Часы не вернулись за 4 минуты — проверьте их'); otaWatch = null; }
+}
 setInterval(load, 10000);
 </script>
 </body>

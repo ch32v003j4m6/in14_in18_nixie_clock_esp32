@@ -29,7 +29,7 @@ from pathlib import Path
 
 import aiomqtt
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
@@ -76,6 +76,13 @@ for (cid,) in db.execute("SELECT id FROM clocks WHERE web_token IS NULL OR web_t
 db.commit()
 
 COMMANDS = {"get", "set", "log", "reboot", "ntp", "weather", "clean", "clean_stop", "anim_defaults"}
+
+# прошивка с сервера: файл из панели лежит здесь, часы скачивают его по одноразовому коду (действует FW_TTL)
+FW_DIR = Path(DB_PATH).parent / "firmware"
+FW_TTL = 15 * 60
+FW_MAX = 1966080                      # раздел приложения min_spiffs
+FW_MARK_RE = re.compile(rb"NIXIE_FW_MODEL=([A-Za-z0-9-]{1,16});")   # маркер модели в образе (cloud.h)
+fw_tokens: dict[str, tuple[Path, float, str]] = {}
 CMD_TIMEOUT = 10
 
 
@@ -414,6 +421,84 @@ async def clock_cmd(cid: str, req: CmdReq):
     r = await broker.command(cid, req.cmd, req.values if req.cmd == "set" else None)
     log.info("clock %s: %s -> %s", cid, req.cmd, "ok" if r.get("ok") else r.get("err"))
     return r
+
+
+# ---------- прошивка с сервера ----------
+def fw_cleanup():
+    now = time.time()
+    for tok, (path, exp, _cid) in list(fw_tokens.items()):
+        if exp < now:
+            fw_tokens.pop(tok, None)
+            path.unlink(missing_ok=True)
+    if FW_DIR.exists():   # файлы прошлых запусков сервера
+        live = {p for p, _e, _c in fw_tokens.values()}
+        for p in FW_DIR.glob("*.bin"):
+            if p not in live and p.stat().st_mtime < now - FW_TTL:
+                p.unlink(missing_ok=True)
+
+
+@app.post("/api/v1/clocks/{cid}/firmware", dependencies=[Depends(admin)])
+async def clock_firmware(cid: str, request: Request):
+    """Прошить часы: тело запроса — файл firmware.bin. Проверка образа и модели, затем команда ota:
+    часы сами скачают файл по одноразовому коду (GET /api/v1/fw/<код>) и перезагрузятся."""
+    row = get_clock(cid)
+    if not row:
+        raise HTTPException(404)
+    if not row["online"]:
+        raise HTTPException(409, "clock is offline")
+    data = await request.body()
+    if not 65536 <= len(data) <= FW_MAX:
+        raise HTTPException(400, f"неверный размер файла: {len(data)} байт")
+    if data[0] != 0xE9:
+        raise HTTPException(400, "это не файл прошивки ESP32 (firmware.bin)")
+    marks = {m.decode() for m in FW_MARK_RE.findall(data)}
+    model = row["model"] or ""
+    if not marks:
+        raise HTTPException(400, "в файле нет метки модели: прошивка старее прошивки с сервера или не от этих часов")
+    if marks != {model}:
+        raise HTTPException(400, f"прошивка для {', '.join(sorted(marks))}, а часы — {model}")
+    fw_cleanup()
+    tok = secrets.token_urlsafe(24)
+    FW_DIR.mkdir(parents=True, exist_ok=True)
+    path = FW_DIR / (tok + ".bin")
+    path.write_bytes(data)
+    fw_tokens[tok] = (path, time.time() + FW_TTL, cid)
+    md5 = hashlib.md5(data).hexdigest()
+    log.info("clock %s: firmware %d bytes md5 %s", cid, len(data), md5)
+    try:
+        r = await broker.command(cid, "ota", {"token": tok, "size": len(data), "md5": md5})
+    except HTTPException:
+        fw_tokens.pop(tok, None)
+        path.unlink(missing_ok=True)
+        raise
+    if not r.get("ok"):
+        fw_tokens.pop(tok, None)
+        path.unlink(missing_ok=True)
+    return r
+
+
+@app.get("/api/v1/fw/{tok}")
+async def fw_download(tok: str):
+    """Файл прошивки для часов. Без пароля: код случайный, одноразовый и действует FW_TTL."""
+    t = fw_tokens.get(tok)
+    if not t or t[1] < time.time() or not t[0].exists():
+        raise HTTPException(404)
+    data = t[0].read_bytes()
+    fw_tokens.pop(tok, None)
+    t[0].unlink(missing_ok=True)
+    cid = t[2]
+
+    # частями, в темпе приёма: целиком (Response) файл сразу уходит в буфер соединения, и закрытие TLS ждёт
+    # его отправки не дольше 30 с (ssl_shutdown_timeout asyncio) — на медленном канале до часов (~30 КБ/с)
+    # передача обрывалась на ~80 %
+    async def chunks():
+        for i in range(0, len(data), 8192):
+            yield data[i:i + 8192]
+        log.info("clock %s: firmware sent", cid)
+
+    log.info("clock %s: firmware download started", cid)
+    return StreamingResponse(chunks(), media_type="application/octet-stream",
+                             headers={"Content-Length": str(len(data))})
 
 
 # ---------- веб-интерфейс часов через сервер (свой порт, PROXY_PORT) ----------

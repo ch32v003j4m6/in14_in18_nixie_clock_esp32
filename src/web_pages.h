@@ -15,7 +15,9 @@ GP.THEME(GP_DARK);
   GP.TITLE(DEVICE_NAME[mydata.lng]);
   GP.PAGE_TITLE(PAGE_TITLE[mydata.lng]);
   GP.HR();
-  GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct,altst,bztst"
+  // опрос значений — только после входа: на странице входа часы на него не отвечают, и страница через
+  // пару секунд показывала «Device offline!»
+  if (curReqAuth) GP.UPDATE("btc,eth,usdrub,lux,optemp,ophum,oppres,nrd0,nrd1,nrd2,nrd3,nrd4,nrd5,nrd6,nrd7,blvl,bpct,llvl,lpct,altst,bztst"
 #if !defined(NO_CLOUD) && !defined(CLOUD_HIDE_UI)
             ",cldst"
 #endif
