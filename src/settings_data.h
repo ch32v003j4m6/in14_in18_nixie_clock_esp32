@@ -114,6 +114,10 @@ struct Data {
   char cloud_host[64];                      // адрес сервера (домен или IP)
   char cloud_key[33];                       // ключ регистрации (выдаёт владелец сервера)
   char cloud_secret[33];                    // пароль этих часов на сервере (128 бит hex, создают сами часы)
+  // резервная сеть WiFi (wifi_conn.h); в старых настройках пустая
+  char ssid2[40];
+  char wifi_pass2[64];
+  byte wifi_prio;                           // 0 — сначала основная сеть, 1 — сначала резервная
 };
 Data mydata;
 FileData fd(&LittleFS, "/setting.dat", 'B', &mydata, sizeof(mydata));

@@ -52,7 +52,7 @@ void infoPage() {
   wifi_mode_t m = WiFi.getMode();
   infoRow("WiFi Mode", m == WIFI_AP ? "AP" : (m == WIFI_STA ? "STA" : "AP_STA"));
   if (m != WIFI_AP) {
-    infoRow("SSID", WiFi.SSID());
+    infoRow("SSID", WiFi.SSID() + (wifiCurNet == 1 ? " (backup)" : wifiCurNet == 0 && mydata.ssid2[0] ? " (main)" : ""));
     infoRow("Local IP", WiFi.localIP().toString());
     infoRow("Gateway", WiFi.gatewayIP().toString());
     snprintf(b, sizeof(b), "%d dBm", WiFi.RSSI());
@@ -60,6 +60,13 @@ void infoPage() {
   }
   if (m != WIFI_STA) infoRow("AP IP", WiFi.softAPIP().toString());
   infoRow("mDNS", String(YOUR_HOSTNAME) + ".local");
+  {
+    char w[72];
+    if (wifiDownSince) snprintf(w, sizeof(w), "no network for %lu s", (unsigned long)((millis() - wifiDownSince) / 1000));
+    else if (wifiOutages) snprintf(w, sizeof(w), "%lu since boot, last %lu s", (unsigned long)wifiOutages, (unsigned long)wifiLastOutageS);
+    else snprintf(w, sizeof(w), "none since boot");
+    infoRow("WiFi outages", w);
+  }
   infoRow("MAC Address", WiFi.macAddress());
 
   infoHead("Memory");

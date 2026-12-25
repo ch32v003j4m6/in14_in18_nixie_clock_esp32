@@ -81,6 +81,12 @@ void action(GyverPortal& ui) {
       WiFi.scanDelete();
     }
     if (ui.click("narod_btn")) narod_request = true;  // опрос в networkTask, страница не ждёт ответа
+    // проверка поведения без сети (кнопок на странице нет; wifi_conn.h): POST /GP_click?dbg_wifi_drop=<с> —
+    // оборвать связь, dbg_wifi_boot=<с> — перезагрузка без сети, dbg_wifi_cold=<с> — то же, как после отключения питания
+    int dbgS = 0;
+    if (ui.clickInt("dbg_wifi_drop", dbgS) && dbgS > 0) wifiTestDrop(dbgS);
+    if (ui.clickInt("dbg_wifi_boot", dbgS) && dbgS > 0) wifiTestBoot(dbgS, false);
+    if (ui.clickInt("dbg_wifi_cold", dbgS) && dbgS > 0) wifiTestBoot(dbgS, true);
     if (ui.click("wifi_btn")) {
       // сохранить и перезагрузиться: при загрузке часы подключатся к сети, а если не выйдет —
       // снова поднимут точку доступа (раньше при неверном пароле часы оставались без сети и без точки)
@@ -100,6 +106,9 @@ void action(GyverPortal& ui) {
     if (ui.clickStr("ntp", mydata.NTPserver, sizeof(mydata.NTPserver))) ntp_request = true;
     if (ui.clickStr("lg", mydata.ssid, sizeof(mydata.ssid)));
     if (ui.clickStr("ps", mydata.wifi_pass, sizeof(mydata.wifi_pass)));
+    if (ui.clickStr("lg2", mydata.ssid2, sizeof(mydata.ssid2)));
+    if (ui.clickStr("ps2", mydata.wifi_pass2, sizeof(mydata.wifi_pass2)));
+    if (ui.click("wifi_prio")) mydata.wifi_prio = constrain(ui.getInt("wifi_prio"), 0, 1);
     if (ui.clickStr("ap", mydata.owMapApiKey, sizeof(mydata.owMapApiKey))) owm_request = true;
     if (ui.clickStr("ct", mydata.owCity, sizeof(mydata.owCity))) owm_request = true;
     if (ui.clickStr("api_narod", mydata.NarodmoonApi, sizeof(mydata.NarodmoonApi))) narod_request = true;
@@ -120,6 +129,10 @@ void action(GyverPortal& ui) {
     if (ui.click("WiFi_List_Select")) {
       ui.copyInt("WiFi_List_Select", scan_list_idx);
       if (scan_list_idx < scan_count) strlcpy(mydata.ssid, scan_ssids[scan_list_idx].c_str(), sizeof(mydata.ssid));
+    }
+    if (ui.click("WiFi_List_Select2")) {
+      ui.copyInt("WiFi_List_Select2", scan_list_idx2);
+      if (scan_list_idx2 < scan_count) strlcpy(mydata.ssid2, scan_ssids[scan_list_idx2].c_str(), sizeof(mydata.ssid2));
     }
   if (ui.click("timeZone")) {
     mydata.tz_idx = constrain(ui.getInt("timeZone"), 0, TZ_COUNT - 1);

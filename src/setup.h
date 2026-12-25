@@ -113,6 +113,10 @@ memset(log_entries, 0, sizeof(log_entries));
   log_add('I', "SSID: %s", mydata.ssid);
   if (settingsChanged) fd.updateNow();
 
+  timeKeepAfterRestart();   // после программной перезагрузки время известно сразу (ntp_time.h)
+  // сохранить время и при любой программной перезагрузке (esp_restart): во время прошивки по сети
+  // loop1 стоит, и последняя запись из него устарела бы на время прошивки
+  esp_register_shutdown_handler(timeKeepSave);
   WiFiConnect_APcreate();
   OtaUpdate();
   disablePing();

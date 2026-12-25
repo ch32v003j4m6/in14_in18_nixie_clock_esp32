@@ -87,14 +87,20 @@ void networkTask(void* pvParameters) {
     ntpService();
     if (alarm_state != ALARM_PLAYING && buzzer_state != ACTIVE) {
       static bool firstOnline = true;   // первый запрос погоды и курсов — сразу после подключения
+      if (wifiNetBack) {   // сеть вернулась после перерыва (wifi_conn.h): данные устарели — обновить сразу
+        wifiNetBack = false;
+        firstOnline = true;
+        narod_request = true;
+      }
       // первые секунды после подключения сеть ещё не отвечает (запросы дают HTTP -1): начинать
-      // после синхронизации времени (SNTP — признак, что сеть работает), но не позже чем через 20 с
+      // после синхронизации времени (SNTP — признак, что сеть работает), но не позже чем через 20 с;
+      // время может быть уже известно (перезагрузка, перерыв связи) — тогда хотя бы через 3 с
       static bool wasLinked = false;
       static uint32_t onlineSince = 0;
       bool linked = WiFi.status() == WL_CONNECTED;
       if (linked && !wasLinked) onlineSince = millis();
       wasLinked = linked;
-      bool online = linked && (time_synced || millis() - onlineSince > 20000UL);
+      bool online = linked && millis() - onlineSince > 3000UL && (time_synced || millis() - onlineSince > 20000UL);
       if (online && (owm_request || firstOnline || OwmUpdateTimer.isReady()) && strlen(mydata.owMapApiKey) > 0 && strlen(mydata.owCity) > 0) {
         log_add('I', "OWM update");
         getTemp2(0);

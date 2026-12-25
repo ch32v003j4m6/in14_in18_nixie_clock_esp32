@@ -32,7 +32,7 @@ uint16_t getCharCode(char symb)
 
 void iv13ApplyDisplaySymbols(char out[], bool allowTransition)
 {
-  if (display == 0 || mydata.ap_mode || (!allowTransition && (off_effects != 0 || on_effects != 0))) return;
+  if (display == 0 || (!allowTransition && (off_effects != 0 || on_effects != 0))) return;
 
   int firstDigit = -1;
   int lastDigit = -1;
@@ -59,9 +59,7 @@ void iv13CharsFromNixie(const int src[], char out[], bool symbols, bool allowTra
     else out[i] = ' ';
   }
   out[6] = '\0';
-  if (mydata.ap_mode) {
-    for (byte i = 0; i < 6; i++) out[i] = ' ';
-  } else if (!time_synced && display == 0) {
+  if (!time_synced && display == 0) {
     for (byte i = 0; i < 6; i++) out[i] = '-';   // время ещё не получено с NTP
   } else if (symbols) {
     iv13ApplyDisplaySymbols(out, allowTransition);
@@ -216,8 +214,17 @@ void UpdateDisplay()
   bufer[1] = masshv5522[Nixie[1]];
   bufer[0] = masshv5522[Nixie[0]];
 
-  if (mydata.ap_mode) {
-    bufer[0] = bufer[1] = bufer[2] = bufer[3] = bufer[4] = bufer[5] = 0;
+  // время ещё не получено (включили без сети): не показывать выдуманное время.
+  // IN-14 — цифры погашены, мигают точки-разделители; у IN-18 точек нет — мигают нули
+  bool noTime = !time_synced && display == 0 && !clean_active;
+  if (noTime) {
+    for (byte i = 0; i < 6; i++) {
+#ifdef IN_14
+      bufer[i] = 0;
+#else
+      bufer[i] = (Nixie[i] <= 9 && !(second & 1)) ? masshv5522[0] : 0;
+#endif
+    }
   }
 
   #ifdef IN_18
@@ -230,7 +237,9 @@ void UpdateDisplay()
   uint32_t dig[6];   // только катоды цифр — без точек (для анимации яркости)
   for (byte i = 0; i < 6; i++) dig[i] = (uint32_t)bufer[i];
 #ifdef IN_14
-  if ((display == 0) && timeon) in14Dots();
+  if (noTime) {
+    if (!(second & 1)) { in14SetDot(4); in14SetDot(7); }   // разделители минутных ламп
+  } else if ((display == 0) && timeon) in14Dots();
   else if (clean_active) {
     byte k = clean_step % 12;   // тренировка катодов: точки тоже по очереди
     in14SetDot(k);

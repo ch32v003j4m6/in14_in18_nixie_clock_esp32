@@ -374,13 +374,14 @@ static int cloudRegister()
 
 static void cloudTelemetry()
 {
-  char b[288];
+  char b[360];
   int n = snprintf(b, sizeof(b),
     "{\"fw\":\"%s\",\"model\":\"%s\",\"up\":%lu,\"rssi\":%d,\"heap\":%u,\"heap_min\":%u,"
-    "\"ip\":\"%s\",\"lux\":%d,\"synced\":%d,\"eff\":%d,\"anim\":%d}",
+    "\"ip\":\"%s\",\"lux\":%d,\"synced\":%d,\"eff\":%d,\"anim\":%d,\"wn\":%lu,\"wl\":%lu,\"wr\":%u}",
     FW_VERSION, FW_MODEL, (unsigned long)(esp_timer_get_time() / 1000000ULL), (int)WiFi.RSSI(),
     (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), WiFi.localIP().toString().c_str(),
-    veml_ok ? (int)vemllux : -1, time_synced ? 1 : 0, (int)mydata.anim_change, (int)mydata.anim_mode);
+    veml_ok ? (int)vemllux : -1, time_synced ? 1 : 0, (int)mydata.anim_change, (int)mydata.anim_mode,
+    (unsigned long)wifiOutages, (unsigned long)wifiLastOutageS, (unsigned)wifiLastReason);   // обрывы Wi-Fi (wifi_conn.h)
   if (n > 0 && n < (int)sizeof(b)) esp_mqtt_client_publish(cloudMqtt, cloudTopicTele, b, n, 0, 0);
 }
 

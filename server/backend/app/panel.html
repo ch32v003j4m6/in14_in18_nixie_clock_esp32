@@ -237,7 +237,8 @@ function renderDetailHead() {
   if ($('shareUrl').value !== shareUrl(c)) $('shareUrl').value = shareUrl(c);
   $('dTitle').textContent = (c.name || 'Без названия') + ' — ' + (c.model || '') + ' (' + c.id + ')';
   $('dState').innerHTML = '<span class="dot ' + (c.online ? 'on' : 'off') + '"></span>' + (c.online ? 'в сети' : 'не в сети, последний сеанс ' + ago(nowTs, c.last_seen)) +
-    (c.settings_at ? ' · настройки получены ' + ago(nowTs, c.settings_at) : '');
+    (c.settings_at ? ' · настройки получены ' + ago(nowTs, c.settings_at) : '') +
+    ((c.telemetry || {}).wn ? ' · обрывов Wi-Fi с загрузки: ' + c.telemetry.wn + ', последний ' + (dur(c.telemetry.wl) || c.telemetry.wl + ' с') : '');
   $('actions').querySelectorAll('button').forEach(b => b.disabled = !c.online || busy);
   $('offNote').hidden = !!c.online;
   $('noSettings').hidden = !!c.settings;

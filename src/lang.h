@@ -23,6 +23,13 @@ const char* SETTING_NETWORK_WIFI_NAME[] = {"Имя сети:", "WiFi name:"};
 const char* SETTING_NETWORK_WIFI_PASSWORD[] = {"Пароль:", "Password:"};
 const char* SETTING_WIFI_CONNECT_BTN[] = {"Подключить", "Connect"};
 const char* SETTING_WIFI_FORGET_BTN[] = {"Забыть WiFi", "Forget WiFi"};
+const char* SETTING_WIFI_PICK[] = {"Из найденных:", "From scan:"};
+const char* SETTING_WIFI_MAIN[] = {"Основная сеть", "Main network"};
+const char* SETTING_WIFI_BACKUP[] = {"Резервная сеть", "Backup network"};
+const char* SETTING_WIFI_BACKUP_NOTE[] = {"Если основная сеть недоступна, часы подключаются к резервной (и наоборот).",
+                                          "If the main network is unavailable, the clock connects to the backup one (and vice versa)."};
+const char* SETTING_WIFI_PRIO[] = {"Подключаться сначала к:", "Connect first to:"};
+const char* SETTING_WIFI_PRIO_LIST[] = {"основной сети,резервной сети", "main network,backup network"};
 const char* SETTING_TIME_NAME[] = {"Настройка времени", "Time setting"};
 const char* SETTING_NTP_NAME[] = {"Сервер NTP:", "Server NTP:"};
 const char* SETTING_TIMEZONE_NAME[] = {"Часовой пояс:", "Time zone:"};

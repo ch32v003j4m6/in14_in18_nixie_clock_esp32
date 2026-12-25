@@ -120,7 +120,7 @@ void prepareDisplayTarget(byte targetDisplay)
       // анимация яркости ламп (эффект цифр «Анимация яркости», режим — mydata.anim_mode):
       // только в режиме времени; вход и выход плавные (npwmTask)
       bool want = effects == 4 && displayState == MODE_TIME && display == 0 && timeon &&
-                  !clean_active && !offtime_active && !mydata.ap_mode;
+                  !clean_active && !offtime_active && time_synced;
       banimWanted = want;
       if (want) banimFastStop = false;
       if (want && !npwmActive) {
@@ -245,7 +245,7 @@ void prepareDisplayTarget(byte targetDisplay)
   lamp_percent_hv32 = false;
   lamp_dot_hv31 = false;
   lamp_plus_hv32 = false;
-  if (!mydata.ap_mode && display > 0 && off_effects == 0 && on_effects == 0) {
+  if (display > 0 && off_effects == 0 && on_effects == 0) {
     byte sel = mydata.autoshow_select[display];
     byte source = sel < sizeof(autoshow_value_map) ? autoshow_value_map[sel] : AUTOSHOW_SRC_NONE;
     if (source == AUTOSHOW_SRC_OWM_TEMP) {
@@ -275,6 +275,7 @@ void prepareDisplayTarget(byte targetDisplay)
   ticks = second_ticks;
   second_ticks = 0;
   portEXIT_CRITICAL(&secondTimerMux);
+  timeKeepSave();   // время переживёт программную перезагрузку (ntp_time.h)
   if (time_synced) {
     // системные часы (SNTP и часовой пояс): новая секунда — когда они её сменили,
     // поэтому смена цифр совпадает с началом секунды точнее, чем по своему таймеру
@@ -363,7 +364,7 @@ void prepareDisplayTarget(byte targetDisplay)
     rebuildSensorsAutoShowSelect();
   }
 
-  WiFiAutoReconnectFromAP();
+  wifiService();   // подключение к WiFi, своя точка доступа (wifi_conn.h)
 
   // синхронизация времени (SNTP) — в фоне, запуск и журнал — networkTask, см. ntpService()
 

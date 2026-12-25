@@ -351,6 +351,7 @@ uint16_t iv20_tube_buffer[6];
 uint16_t getCharCode(char symb);
 #endif
 byte scan_list_idx;
+byte scan_list_idx2;   // выбор из списка для резервной сети
 #define SCAN_MAX 20
 String scan_ssids[SCAN_MAX];   // настоящие имена найденных сетей; в списке на странице — очищенные от HTML и запятых
 byte scan_count = 0;
