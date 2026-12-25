@@ -1,4 +1,5 @@
 // Прошивка по сети (ArduinoOTA)
+#include <esp_task_wdt.h>
 // Часть сборки одним файлом: подключается из main.cpp в указанном там порядке.
 
 void OtaUpdate()
@@ -22,6 +23,7 @@ void OtaUpdate()
   });
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
     Serial.printf("Progress: %u%%\r", total ? (unsigned)(progress * 100ULL / total) : 0);
+    esp_task_wdt_reset();   // прошивка идёт внутри loop1 дольше сторожевого таймера (loop1.h)
   });
   ArduinoOTA.onError([](ota_error_t error) {
     Serial.printf("Error[%u]: ", error);

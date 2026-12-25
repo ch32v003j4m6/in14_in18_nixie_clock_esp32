@@ -117,6 +117,7 @@ const char* SETTING_WEB_AUTH_OLD_PASSWORD[] = {"Старый пароль:", "Ol
 const char* SETTING_WEB_AUTH_SAVE_BTN[] = {"Сменить пароль", "Change password"};
 const char* WEB_LOGIN_TITLE[] = {"Вход", "Login"};
 const char* WEB_LOGIN_PASSWORD[] = {"Пароль:", "Password:"};
+const char* WEB_LOGIN_SHOW_PASS[] = {"Показать пароль", "Show password"};
 const char* WEB_LOGIN_BUTTON[] = {"Войти", "Enter"};
 const char* WEB_LOGOUT_BUTTON[] = {"Выход", "Logout"};
 const char* WS2812_LABEL[] = {"Подсветка WS2812", "WS2812 Backlight"};

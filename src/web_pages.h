@@ -28,7 +28,14 @@ GP.THEME(GP_DARK);
     GP.FORM_BEGIN("/login");
     M_BOX(GP_CENTER, gpLabel(WEB_LOGIN_TITLE[mydata.lng]););
     GP.HR();
-    M_BOX(GP_LEFT, gpLabel(WEB_LOGIN_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT, GP.PASS("login_pass", "Password", "", "100%", 31, "", false, true);););
+    // своё поле вместо GP.PASS с глазом: у того значок стоит в строке за полем, при нажатии поле теряет фокус,
+    // рамка пропадает, значок перескакивает на строку ниже — и нажатие приходится мимо него.
+    // Здесь значок поверх поля, нажатие фокус не забирает, вид меняется (перечёркнутый глаз — пароль скрыт)
+    M_BOX(GP_LEFT, gpLabel(WEB_LOGIN_PASSWORD[mydata.lng]); M_BOX(GP_RIGHT,
+      GP.SEND(F("<div style='position:relative;display:inline-block;width:100%;max-width:200px;margin:6px 4px;vertical-align:middle'><input type='password' name='login_pass' id='login_pass' placeholder='Password' maxlength=31 autocomplete='current-password' style='width:100%;max-width:none;margin:0;padding-right:42px'><span id='lpEye' onmousedown='event.preventDefault()' onclick='lpEye()' title='"));
+      GP.SEND(WEB_LOGIN_SHOW_PASS[mydata.lng]);
+      GP.SEND(F("' style='position:absolute;right:9px;top:50%;transform:translateY(-50%);cursor:pointer;color:#888;line-height:0'><svg width='24' height='24' viewBox='0 0 24 24' fill='currentColor'><path d='M12 5C7 5 2.7 8.1 1 12c1.7 3.9 6 7 11 7s9.3-3.1 11-7c-1.7-3.9-6-7-11-7zm0 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'/><path id='lpSlash' d='M3 3l18 18' stroke='currentColor' stroke-width='2.2' stroke-linecap='round'/></svg></span></div><script>function lpEye(){var i=document.getElementById('login_pass'),e=document.getElementById('lpEye'),s=i.type=='password';i.type=s?'text':'password';e.style.color=s?'#bbb':'#888';document.getElementById('lpSlash').style.display=s?'none':'';}</script>"));
+    ););
     GP.BREAK();
     M_BOX(GP_CENTER, GP.SUBMIT_MINI(WEB_LOGIN_BUTTON[mydata.lng], GP_BLUE););
     GP.FORM_END();

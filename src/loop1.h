@@ -82,8 +82,16 @@ void prepareDisplayTarget(byte targetDisplay)
           sensorDisplayDigits, mydata.autoshow_select_sec[targetDisplay]);
 }
 
+// Сторожевой таймер loop1: задача замерла (индикатор стоит, веб-интерфейс не отвечает) — перезагрузка,
+// а не зависание до выключения питания. Самые долгие законные действия в loop1 — прошивка по сети
+// (сбрасывает таймер сама, ota.h, web_server.h) и сканирование WiFi (несколько секунд)
+#define LOOP1_WDT_S 60
+
   void loop1 (void* pvParameters) {
+  esp_task_wdt_init(LOOP1_WDT_S, true);   // общий таймер ядра (5 с) — дольше: он же следит за простоем ядра 0
+  esp_task_wdt_add(NULL);
   while (1) {
+    esp_task_wdt_reset();
     ArduinoOTA.handle();
     ui.tick();
     settingsTick();
@@ -92,7 +100,9 @@ void prepareDisplayTarget(byte targetDisplay)
       delay(500);           // дать странице получить ответ
       ui.tick();
       settingsWriteNow();
+      esp_task_wdt_delete(NULL);   // переразметку не прерывать
       repartRun();          // при успехе перезагружает часы
+      esp_task_wdt_add(NULL);
     }
 
     // метки времени пишет loop2 на другом ядре: читаем их до millis(), иначе now_ms может оказаться

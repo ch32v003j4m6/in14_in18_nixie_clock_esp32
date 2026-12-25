@@ -10,13 +10,23 @@ void md5(char * apimd5) {
   b.getChars(mydata.NarodmoonApiMD5);   // 33 байта с нулём, поле — 40
 }
 
+// Адреса http:// — без TLS: TLS-сеансу нужно ~40 КБ памяти, а постоянное соединение с сервером управления
+// (cloud.h) держит своё такое же — второму памяти часто не хватает (ошибки выделения памяти mbedTLS, HTTP -1).
+// Погода и курс ЦБ доступны и по http, по https — только CoinGecko
 String httpGETRequest(const char * serverName) {
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setTimeout(5);            // у WiFiClientSecure — в секундах
-  client.setHandshakeTimeout(8);   // по умолчанию 120 с
+  bool tls = !strncmp(serverName, "https:", 6);
+  WiFiClientSecure sclient;
+  WiFiClient pclient;
+  if (tls) {
+    sclient.setInsecure();
+    sclient.setTimeout(5);            // у WiFiClientSecure — в секундах
+    sclient.setHandshakeTimeout(8);   // по умолчанию 120 с
+  } else {
+    pclient.setTimeout(5);
+  }
   HTTPClient http;
-  http.begin(client, serverName);
+  if (tls) http.begin(sclient, serverName);
+  else http.begin(pclient, serverName);
   http.setTimeout(3000);
   unsigned long t = millis();
   int httpResponseCode = http.GET();
@@ -24,11 +34,32 @@ String httpGETRequest(const char * serverName) {
   if (httpResponseCode == HTTP_CODE_OK) {
     payload = http.getString();
   } else {
-    log_add('W', "HTTP %d -> %s", httpResponseCode, serverName);
+    // ключ OpenWeatherMap в журнал не писать
+    String shown = serverName;
+    int k = shown.indexOf("APPID=");
+    if (k >= 0) { int e = shown.indexOf('&', k); shown = shown.substring(0, k + 6) + "***" + (e > 0 ? shown.substring(e) : String()); }
+    // причина: ошибка TLS (mbedTLS) и самый большой свободный блок памяти — TLS-сеансу нужно ~40 КБ подряд
+    char err[48] = "";
+    int ec = tls ? sclient.lastError(err, sizeof(err)) : 0;
+    log_add('W', "HTTP %d -> %s (tls %d %s, heap %u, block %u)", httpResponseCode, shown.c_str(), ec, err,
+            (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
   }
   http.end();
   log_add('D', "HTTP %dms %s", millis() - t, serverName);
   return payload;
+}
+
+// Число obj[a][b], если оно есть. Проверять "number" и наличие ключа обязательно: обращение к отсутствующему
+// ключу в Arduino_JSON создаёт его со значением null, а null в числе — мусор (2147483647, 0)
+static bool jsonNum(JSONVar& obj, const char* a, const char* b, double& out)
+{
+  if (JSON.typeof(obj) != "object" || !obj.hasOwnProperty(a)) return false;
+  JSONVar o = obj[a];
+  if (JSON.typeof(o) != "object" || !o.hasOwnProperty(b)) return false;
+  JSONVar n = o[b];
+  if (JSON.typeof(n) != "number") return false;
+  out = (double)n;
+  return true;
 }
 
 // true — получен хотя бы один курс
@@ -42,19 +73,17 @@ bool updateCryptoRates()
 
   payload = httpGETRequest("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd");
   JSONVar json = JSON.parse(payload);
-  if (JSON.typeof(json) != "undefined") {
-    if (JSON.typeof(json["bitcoin"]) != "undefined" && JSON.typeof(json["bitcoin"]["usd"]) != "undefined")
-      { pricebtc = (int)json["bitcoin"]["usd"]; got = true; }
-    if (JSON.typeof(json["ethereum"]) != "undefined" && JSON.typeof(json["ethereum"]["usd"]) != "undefined")
-      { priceeth = (int)json["ethereum"]["usd"]; got = true; }
-  }
+  double v;
+  // только настоящие числа: пустой ответ ("{}" при ошибке) прежние курсы не трогает (см. jsonNum)
+  if (jsonNum(json, "bitcoin", "usd", v) && v > 0) { pricebtc = (int)(v + 0.5); got = true; }
+  if (jsonNum(json, "ethereum", "usd", v) && v > 0) { priceeth = (int)(v + 0.5); got = true; }
 
   if (millis() < deadline) {
-    payload = httpGETRequest("https://www.cbr-xml-daily.ru/daily_json.js");
+    payload = httpGETRequest("http://www.cbr-xml-daily.ru/daily_json.js");
     json = JSON.parse(payload);
-    if (JSON.typeof(json) != "undefined" && JSON.typeof(json["Valute"]) != "undefined" && JSON.typeof(json["Valute"]["USD"]) != "undefined" && JSON.typeof(json["Valute"]["USD"]["Value"]) != "undefined") {
-      usdRubRate = (int)((double)json["Valute"]["USD"]["Value"] + 0.5);
-      got = true;
+    if (JSON.typeof(json) == "object" && json.hasOwnProperty("Valute")) {
+      JSONVar val = json["Valute"];
+      if (jsonNum(val, "USD", "Value", v) && v > 0 && v < 100000) { usdRubRate = (int)(v + 0.5); got = true; }
     }
   }
 
@@ -243,24 +272,35 @@ void narodmonUpdate(bool force)
 void getTemp2(byte i)
 {
   if (i == 0) {
-    String serverPath = "https://api.openweathermap.org/data/2.5/weather?q=" + urlEncode(mydata.owCity) + "&APPID=" + urlEncode(mydata.owMapApiKey) + "&units=metric";
+    String serverPath = "http://api.openweathermap.org/data/2.5/weather?q=" + urlEncode(mydata.owCity) + "&APPID=" + urlEncode(mydata.owMapApiKey) + "&units=metric";
     String jsonBuffer = httpGETRequest(serverPath.c_str());
     JSONVar myObject = JSON.parse(jsonBuffer);
     if (JSON.typeof(myObject) == "undefined") {
       log_add('W', "OWM JSON parse failed");
       return;
     }
-    if (JSON.typeof(myObject["main"]) == "undefined") {
-      log_add('W', "OWM response missing 'main', raw: %.80s", jsonBuffer.c_str());
+    // ответ без данных (HTTP-ошибка даёт "{}", неверный ключ — сообщение об ошибке): прежние значения
+    // не трогать. Проверять именно "object" / "number": обращение к отсутствующему ключу в Arduino_JSON
+    // создаёт его со значением null (тип "null", а не "undefined"), а null в числе — мусор
+    // (температура 2147483647, давление и влажность 0)
+    if (!myObject.hasOwnProperty("main") || JSON.typeof(myObject["main"]) != "object") {
+      log_add('W', "OWM response without data, raw: %.80s", jsonBuffer.c_str());
       return;
     }
-    if (JSON.typeof(myObject["main"]["temp"]) != "undefined") {
-      double t = (double)myObject["main"]["temp"];
-      optemperature = (int)(t < 0 ? t - 0.5 : t + 0.5);   // округление, а не отбрасывание дробной части
-      owm_valid = true;
+    JSONVar m = myObject["main"];
+    if (!m.hasOwnProperty("temp") || JSON.typeof(m["temp"]) != "number") {
+      log_add('W', "OWM response without temperature, raw: %.80s", jsonBuffer.c_str());
+      return;
     }
-    if (JSON.typeof(myObject["main"]["pressure"]) != "undefined") oppressure = (int)myObject["main"]["pressure"];
-    if (JSON.typeof(myObject["main"]["humidity"]) != "undefined") ophumidity = (int)myObject["main"]["humidity"];
+    double t = (double)m["temp"];
+    if (t < -90 || t > 70) {
+      log_add('W', "OWM temperature out of range: %.1f", t);
+      return;
+    }
+    optemperature = (int)(t < 0 ? t - 0.5 : t + 0.5);   // округление, а не отбрасывание дробной части
+    owm_valid = true;
+    if (m.hasOwnProperty("pressure") && JSON.typeof(m["pressure"]) == "number") oppressure = (int)(double)m["pressure"];
+    if (m.hasOwnProperty("humidity") && JSON.typeof(m["humidity"]) == "number") ophumidity = (int)(double)m["humidity"];
     log_add('I', "OWM update opt=%d press=%d hum=%d", optemperature, oppressure, ophumidity);
 
     // строки списка автопоказа собирает loop1 из этих чисел (rebuildSensorsAutoShowSelect)

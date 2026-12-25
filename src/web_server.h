@@ -85,6 +85,7 @@ void webOtaUpload() {
   if (!webOtaAllowed) return;
   if (u.status == UPLOAD_FILE_WRITE) {
     if (!Update.hasError()) Update.write(u.buf, u.currentSize);
+    esp_task_wdt_reset();   // загрузка идёт внутри loop1 дольше сторожевого таймера (loop1.h)
   } else if (u.status == UPLOAD_FILE_END) {
     if (Update.end(true)) log_add('I', "Web OTA done, %u bytes", (unsigned)u.totalSize);
     else log_add('W', "Web OTA failed: %s", Update.errorString());
